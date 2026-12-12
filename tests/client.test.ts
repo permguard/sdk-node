@@ -591,6 +591,59 @@ test("a timeout and an unreachable plane are the same refusal on both transports
   }
 });
 
+test("a peer that closes the connection or speaks no TLS is the same refusal on both transports (BUG-0284)", { timeout: 20_000 }, async () => {
+  const listen = async (serve: (socket: net.Socket) => void) => {
+    const server = net.createServer(serve);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return server;
+  };
+  // A peer that accepts the connection and closes it without a word.
+  const closing = await listen((socket) => socket.destroy());
+  // A plaintext HTTP server, called with TLS.
+  const plaintext = await listen((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () =>
+      socket.end("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    );
+  });
+  // A peer that starts an answer and closes the connection before its end.
+  const cut = await listen((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () =>
+      socket.end("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"deci"),
+    );
+  });
+  const port = (server: net.Server) => (server.address() as net.AddressInfo).port;
+  const sample: EvaluateRequest = { zone: "z", ledger: "l" };
+  try {
+    for (const endpoint of [
+      `http://127.0.0.1:${port(closing)}`,
+      `grpc://127.0.0.1:${port(closing)}`,
+      `https://127.0.0.1:${port(plaintext)}`,
+      `grpcs://127.0.0.1:${port(plaintext)}`,
+      `http://127.0.0.1:${port(cut)}`,
+    ]) {
+      const client = new Client(endpoint, { timeoutMs: 5000 });
+      try {
+        await assert.rejects(
+          client.evaluate(sample),
+          (error: unknown) =>
+            error instanceof Refusal &&
+            error.errorClass === Refusal.UNAVAILABLE &&
+            error.code === Refusal.UNREACHABLE,
+          endpoint,
+        );
+      } finally {
+        client.close();
+      }
+    }
+  } finally {
+    for (const server of [closing, plaintext, cut]) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+});
+
 test("a context that is not a JSON object is the same refusal on both transports (BUG-0307)", () => {
   for (const context of [[1, 2], "text", 7, null]) {
     const request = { zone: "z", ledger: "l", context } as unknown as EvaluateRequest;

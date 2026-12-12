@@ -111,15 +111,18 @@ export class HttpTransport implements Transport {
           response.on("data", (chunk: Buffer) => {
             size += chunk.length;
             if (size > MAX_RESPONSE_BYTES) {
-              request.destroy(
-                new Error(
-                  `Permguard HTTP response exceeds ${MAX_RESPONSE_BYTES} bytes`,
-                ),
+              const oversized = new Error(
+                `Permguard HTTP response exceeds ${MAX_RESPONSE_BYTES} bytes`,
               );
+              clearTimeout(deadline);
+              reject(oversized);
+              request.destroy(oversized);
               return;
             }
             chunks.push(chunk);
           });
+          // A connection closed before the answer's end: without this, the call never settles.
+          response.on("error", failed);
           response.on("end", () => {
             clearTimeout(deadline);
             const raw = Buffer.concat(chunks).toString("utf8");
@@ -163,7 +166,7 @@ export class HttpTransport implements Transport {
         request.destroy(new Error(`Permguard request timed out after ${options.timeoutMs}ms`));
       }, options.timeoutMs);
       deadline.unref();
-      request.on("error", (error) => {
+      const failed = (error: Error) => {
         clearTimeout(deadline);
         if (options.signal?.aborted) {
           reject(error);
@@ -175,7 +178,9 @@ export class HttpTransport implements Transport {
               `the data plane did not answer within ${options.timeoutMs}ms`,
             ),
           );
-        } else if (unreachable(error)) {
+        } else {
+          // An answer the data plane never gave: a refused, reset or closed connection, a name
+          // that does not resolve, a TLS handshake that fails, as gRPC reports them.
           reject(
             new Refusal(
               Refusal.UNAVAILABLE,
@@ -183,27 +188,12 @@ export class HttpTransport implements Transport {
               `the data plane could not be reached: ${error.message}`,
             ),
           );
-        } else {
-          reject(error);
         }
-      });
+      };
+      request.on("error", failed);
       request.end(body);
     });
   }
-}
-
-/// Whether a socket error says the data plane was not reached at all.
-function unreachable(error: Error): boolean {
-  const code = (error as NodeJS.ErrnoException).code ?? "";
-  return [
-    "ECONNREFUSED",
-    "ECONNRESET",
-    "EHOSTUNREACH",
-    "ENETUNREACH",
-    "ENOTFOUND",
-    "EAI_AGAIN",
-    "EPIPE",
-  ].includes(code);
 }
 
 function refusal(status: number, value: unknown, raw: string): Refusal {
