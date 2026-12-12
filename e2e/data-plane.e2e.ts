@@ -70,6 +70,10 @@ for (const [name, endpoint] of Object.entries(endpoints())) {
       // attestation's mapping is the unit tests'.
       const signed = { ...ask("alice"), requestNonce: "ZTJlLW5vbmNlLTE2LWJ5dGVz" };
       assert.equal(await refusalCode(client.evaluate(signed)), "unauthenticated");
+      // An empty nonce is a nonce too, on both transports: the plane refuses it as it refuses any,
+      // never answering it unsigned (BUG-0355).
+      const empty = { ...ask("alice"), requestNonce: "" };
+      assert.equal(await refusalCode(client.evaluate(empty)), "unauthenticated");
 
       const configuration = await client.getConfiguration();
       assert.ok(configuration.version, "the version");

@@ -135,9 +135,12 @@ export interface Evaluation {
      */
     context?: Struct;
     /**
-     * @generated from protobuf field: string request_id = 6;
+     * Present means present: an empty one is refused as over HTTP, and an absent one names no
+     * evaluation (BUG-0217). `optional` keeps the two apart on the wire.
+     *
+     * @generated from protobuf field: optional string request_id = 6;
      */
-    requestId: string;
+    requestId?: string;
     /**
      * Present — even with no entries — this replaces the request's defaults
      * whole, exactly as `subject` and `context` do. Never merged key by key.
@@ -164,11 +167,13 @@ export interface EvaluateRequest {
      */
     ledger: string;
     /**
-     * Which of the ledger's profiles. `default` when empty.
+     * Which of the ledger's profiles. `default` when absent. A stated profile
+     * names one, even when empty: an empty one is refused `profile_unknown`,
+     * naming the ledger's profiles, as over HTTP (BUG-0012).
      *
-     * @generated from protobuf field: string profile = 3;
+     * @generated from protobuf field: optional string profile = 3;
      */
-    profile: string;
+    profile?: string;
     /**
      * The defaults every evaluation inherits.
      *
@@ -223,12 +228,13 @@ export interface EvaluateRequest {
     };
     /**
      * Asks for a signed response: base64url without padding, 16 to 64 bytes.
-     * Empty asks for none. A plane that cannot sign refuses rather than answer
+     * Absent asks for none; present and empty is refused, as over REST
+     * (DEC-0019, BUG-0209). A plane that cannot sign refuses rather than answer
      * unsigned.
      *
-     * @generated from protobuf field: string request_nonce = 14;
+     * @generated from protobuf field: optional string request_nonce = 14;
      */
-    requestNonce: string;
+    requestNonce?: string;
 }
 /**
  * The two audiences of one reason.
@@ -1294,13 +1300,12 @@ class Evaluation$Type extends MessageType<Evaluation> {
             { no: 2, name: "resource", kind: "message", T: () => Entity },
             { no: 3, name: "action", kind: "message", T: () => Action },
             { no: 4, name: "context", kind: "message", T: () => Struct },
-            { no: 6, name: "request_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 6, name: "request_id", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 8, name: "partition_inputs", kind: "message", T: () => PartitionInputs }
         ]);
     }
     create(value?: PartialMessage<Evaluation>): Evaluation {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.requestId = "";
         if (value !== undefined)
             reflectionMergePartial<Evaluation>(this, message, value);
         return message;
@@ -1322,7 +1327,7 @@ class Evaluation$Type extends MessageType<Evaluation> {
                 case /* google.protobuf.Struct context */ 4:
                     message.context = Struct.internalBinaryRead(reader, reader.uint32(), options, message.context);
                     break;
-                case /* string request_id */ 6:
+                case /* optional string request_id */ 6:
                     message.requestId = reader.string();
                     break;
                 case /* permguard.data.v1.PartitionInputs partition_inputs */ 8:
@@ -1352,8 +1357,8 @@ class Evaluation$Type extends MessageType<Evaluation> {
         /* google.protobuf.Struct context = 4; */
         if (message.context)
             Struct.internalBinaryWrite(message.context, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
-        /* string request_id = 6; */
-        if (message.requestId !== "")
+        /* optional string request_id = 6; */
+        if (message.requestId !== undefined)
             writer.tag(6, WireType.LengthDelimited).string(message.requestId);
         /* permguard.data.v1.PartitionInputs partition_inputs = 8; */
         if (message.partitionInputs)
@@ -1374,7 +1379,7 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
         super("permguard.data.v1.EvaluateRequest", [
             { no: 1, name: "zone", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 2, name: "ledger", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "profile", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "profile", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 4, name: "subject", kind: "message", T: () => Entity },
             { no: 5, name: "resource", kind: "message", T: () => Entity },
             { no: 6, name: "action", kind: "message", T: () => Action },
@@ -1384,19 +1389,17 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
             { no: 11, name: "evaluations_semantic", kind: "enum", T: () => ["permguard.data.v1.EvaluationsSemantic", EvaluationsSemantic, "EVALUATIONS_SEMANTIC_"] },
             { no: 12, name: "request_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 13, name: "partition_inputs", kind: "map", K: 9 /*ScalarType.STRING*/, V: { kind: "message", T: () => PartitionInput } },
-            { no: 14, name: "request_nonce", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 14, name: "request_nonce", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<EvaluateRequest>): EvaluateRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.zone = "";
         message.ledger = "";
-        message.profile = "";
         message.evaluations = [];
         message.evaluationsSemantic = 0;
         message.requestId = "";
         message.partitionInputs = {};
-        message.requestNonce = "";
         if (value !== undefined)
             reflectionMergePartial<EvaluateRequest>(this, message, value);
         return message;
@@ -1412,7 +1415,7 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
                 case /* string ledger */ 2:
                     message.ledger = reader.string();
                     break;
-                case /* string profile */ 3:
+                case /* optional string profile */ 3:
                     message.profile = reader.string();
                     break;
                 case /* permguard.data.v1.Entity subject */ 4:
@@ -1442,7 +1445,7 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
                 case /* map<string, permguard.data.v1.PartitionInput> partition_inputs */ 13:
                     this.binaryReadMap13(message.partitionInputs, reader, options);
                     break;
-                case /* string request_nonce */ 14:
+                case /* optional string request_nonce */ 14:
                     message.requestNonce = reader.string();
                     break;
                 default:
@@ -1479,8 +1482,8 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
         /* string ledger = 2; */
         if (message.ledger !== "")
             writer.tag(2, WireType.LengthDelimited).string(message.ledger);
-        /* string profile = 3; */
-        if (message.profile !== "")
+        /* optional string profile = 3; */
+        if (message.profile !== undefined)
             writer.tag(3, WireType.LengthDelimited).string(message.profile);
         /* permguard.data.v1.Entity subject = 4; */
         if (message.subject)
@@ -1513,8 +1516,8 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
             PartitionInput.internalBinaryWrite(message.partitionInputs[k], writer, options);
             writer.join().join();
         }
-        /* string request_nonce = 14; */
-        if (message.requestNonce !== "")
+        /* optional string request_nonce = 14; */
+        if (message.requestNonce !== undefined)
             writer.tag(14, WireType.LengthDelimited).string(message.requestNonce);
         let u = options.writeUnknownFields;
         if (u !== false)

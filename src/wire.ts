@@ -98,7 +98,9 @@ export function requestToProto(request: EvaluateRequest): pb.EvaluateRequest {
   return pb.EvaluateRequest.create({
     zone: request.zone,
     ledger: request.ledger,
-    profile: request.profile ?? "",
+    // A set profile or nonce is sent even when empty, as over HTTP: the plane refuses an empty
+    // one rather than take it for none (BUG-0355).
+    profile: request.profile,
     subject: entityToProto(request.subject),
     resource: entityToProto(request.resource),
     action: actionToProto(request.action),
@@ -110,7 +112,7 @@ export function requestToProto(request: EvaluateRequest): pb.EvaluateRequest {
     ),
     requestId: request.requestId ?? "",
     partitionInputs: inputsToProto(request.partitionInputs),
-    requestNonce: request.requestNonce ?? "",
+    requestNonce: request.requestNonce,
   });
 }
 
@@ -247,7 +249,7 @@ function evaluationToProto(value: Evaluation): pb.Evaluation {
       value.partitionInputs === undefined
         ? undefined
         : pb.PartitionInputs.create({ inputs: inputsToProto(value.partitionInputs) }),
-    requestId: value.requestId ?? "",
+    requestId: value.requestId,
   });
 }
 
