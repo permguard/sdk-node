@@ -4,7 +4,7 @@
 import type { ClientOptions as GrpcClientOptions } from "@grpc/grpc-js";
 import { readFileSync } from "node:fs";
 import * as tls from "node:tls";
-import { type Credentials, uriSans, usage } from "./credentials";
+import { claimsOf, type Credentials, uriSans, usage } from "./credentials";
 import { Refusal } from "./errors";
 import { GrpcTransport } from "./grpc-transport";
 import { HttpTransport } from "./http-transport";
@@ -62,6 +62,7 @@ export class Client {
     const resource = options.resource === undefined ? undefined : dataPlane(options.resource);
     if (options.credentials !== undefined) {
       if (resource === undefined) throw usage("a client with a credential names the data plane it asks: `resource`, its identifier");
+      if (options.credentials.source.kind === "token") checkGivenToken(options.credentials.source.token.reveal(), resource);
       // A credential and its token travel only over TLS.
       if (!secure) throw usage("a credential is sent only over TLS: the endpoint is https:// or grpcs://");
     }
@@ -151,6 +152,29 @@ function expecting(resource: string, held: { refused?: Refusal }): ServerTrust["
         );
     return held.refused;
   };
+}
+
+/**
+ * Refuses a given token that is not an access key's bearer for `resource`: an access token (`typ`
+ * `at+jwt`), bound to no key (no `cnf`), whose `aud` is the resource; refused before anything is
+ * sent, as in every Permguard SDK.
+ */
+function checkGivenToken(token: string, resource: string): void {
+  const parts = token.split(".");
+  let header: unknown;
+  try {
+    header = parts.length === 3 ? JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) : undefined;
+  } catch {
+    header = undefined;
+  }
+  const claims = claimsOf(token);
+  if (claims === undefined || (header as { typ?: unknown } | undefined)?.typ !== "at+jwt") {
+    throw usage("the token given is not an access token, a JWT of `typ` at+jwt");
+  }
+  if (claims.cnf !== undefined) {
+    throw usage("the token given is bound to a key (`cnf`): only an access key's bearer is given; a credential with a key gets its own tokens");
+  }
+  if (claims.aud !== resource) throw usage(`the token given is not for ${resource}: its \`aud\` names another destination`);
 }
 
 /** The PEM authorities of the CA file at `path`, read now. */

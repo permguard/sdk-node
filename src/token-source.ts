@@ -218,7 +218,10 @@ export class TokenSource {
     proofKey: ProofKey | undefined,
     startedAt: number,
   ): Issued {
-    const token = typeof body?.access_token === "string" ? body.access_token : "";
+    if (typeof body?.access_token !== "string" || body.access_token === "" || typeof body.expires_in !== "number" || body.expires_in <= 0) {
+      throw new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, "the Authority Plane's token answer holds no access token and lifetime");
+    }
+    const token = body.access_token;
     const header = headerOf(token);
     const claims = claimsOf(token);
     if (!/^[\x21-\x7e]+$/.test(token) || claims === undefined || !["at+jwt", "application/at+jwt"].includes(String(header?.typ).toLowerCase())) {
@@ -234,8 +237,7 @@ export class TokenSource {
     if (cnf !== asked) throw refused("the token endpoint bound the token to another confirmation than the one asked");
     if (claims.iss !== authority.issuer) throw refused(`the token was issued by another issuer than ${authority.issuer}`);
     if (claims.aud !== this.resource) throw refused(`the token is not for ${this.resource}`);
-    const lifetime = typeof body?.expires_in === "number" && body.expires_in > 0 ? body.expires_in * 1000 : 0;
-    if (lifetime === 0) throw refused("the token endpoint gave no lifetime");
+    const lifetime = body.expires_in * 1000;
     // Counted from the ask, never from the answer; never past the attestation's end.
     const expiresAt = Math.min(startedAt + lifetime, attested === undefined ? Infinity : attested.notAfter * 1000);
     return { token: new Secret(token), profile, expiresAt, renewAt: Math.min(startedAt + (lifetime * 2) / 3, expiresAt) };

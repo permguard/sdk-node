@@ -6,7 +6,7 @@
 // Authority and data planes of `support.ts`, which check what they receive as the real ones do.
 
 import assert from "node:assert/strict";
-import { copyFileSync, chmodSync, writeFileSync } from "node:fs";
+import { copyFileSync, chmodSync, symlinkSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { inspect } from "node:util";
 import { Client, Credentials, type EvaluateRequest, Refusal } from "../src";
@@ -198,7 +198,8 @@ test("an access key or a given token never reaches an mTLS listener: tls_client_
   const world = await platform();
   const http = await dataPlane(pki, "mtls");
   const grpc = await grpcDataPlane(pki, "mtls");
-  const token = Credentials.fromToken("e30.eyJzdWIiOiJ4In0.c2ln");
+  const typed = Buffer.from(JSON.stringify({ typ: "at+jwt" })).toString("base64url");
+  const token = Credentials.fromToken(`${typed}.${Buffer.from(JSON.stringify({ aud: DATA_PLANE })).toString("base64url")}.c2ln`);
   const key = Credentials.fromSecretKeyFile(secretKeyFile());
   try {
     for (const url of [http.url, grpc.url]) {
@@ -219,7 +220,8 @@ test("an access key or a given token never reaches an mTLS listener: tls_client_
 
 test("a given token is a bearer on TLS listeners, and a token bound to a key is refused (SEC-004)", async () => {
   const plane = await dataPlane(pki, "tls");
-  const payload = (body: object) => `e30.${Buffer.from(JSON.stringify(body)).toString("base64url")}.c2ln`;
+  const encoded = (body: object) => Buffer.from(JSON.stringify(body)).toString("base64url");
+  const payload = (body: object, header: object = { typ: "at+jwt" }) => `${encoded(header)}.${encoded(body)}.c2ln`;
   const client = new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(payload({ aud: DATA_PLANE })), caFile: pki.caFile });
   try {
     assert.equal((await client.evaluate(ask)).decision, true);
@@ -229,6 +231,12 @@ test("a given token is a bearer on TLS listeners, and a token bound to a key is 
       assert.equal(error.code, Refusal.USAGE);
       return true;
     });
+    // A bearer for one data plane: an access token whose audience is the resource, which is required.
+    const refusedAsUsage = (error: unknown) => error instanceof Refusal && error.code === Refusal.USAGE;
+    for (const given of [payload({ aud: "permguard://acme.com/global/eu-west-1/data-plane/other" }), payload({ aud: DATA_PLANE }, { typ: "JWT" }), "opaque-token"]) {
+      assert.throws(() => new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(given), caFile: pki.caFile }), refusedAsUsage, given);
+    }
+    assert.throws(() => new Client(plane.url, { credentials: Credentials.fromToken(payload({ aud: DATA_PLANE })), caFile: pki.caFile }), refusedAsUsage);
   } finally {
     client.close();
     await plane.close();
@@ -375,7 +383,16 @@ test("a client signs in with one credential, from the environment or named, over
   const open = pki.path("open.key");
   writeFileSync(open, `access_key: ${ACCESS_KEY}\nsecret_key: ${SECRET_KEY}\n`);
   chmodSync(open, 0o644);
-  if (process.platform !== "win32") usage(() => Credentials.fromSecretKeyFile(open));
+  if (process.platform !== "win32") {
+    assert.throws(() => Credentials.fromSecretKeyFile(open), (error: unknown) =>
+      error instanceof Refusal && error.code === Refusal.USAGE && error.message.includes(`the secret key file ${open}: may be read by others than its owner: chmod 600 it`));
+    // The CLI's rule: the reader's own file is named, not linked to.
+    chmodSync(open, 0o600);
+    const linked = pki.path("linked.key");
+    symlinkSync(open, linked);
+    assert.throws(() => Credentials.fromSecretKeyFile(linked), (error: unknown) =>
+      error instanceof Refusal && error.code === Refusal.USAGE && error.message.includes("is a link: name the file itself"));
+  }
 
   const credentials = Credentials.fromSecretKeyFile(secretKeyFile());
   usage(() => new Client("http://localhost:7443", { resource: DATA_PLANE, credentials }));

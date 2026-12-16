@@ -453,7 +453,9 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
     });
     empty.close();
     const ok = client();
-    await assert.rejects(ok.evaluate(sample), /decode Permguard HTTP response/);
+    // A success that does not read is malformed_response, class unavailable, in every SDK.
+    await assert.rejects(ok.evaluate(sample), (error: unknown) =>
+      error instanceof Refusal && error.code === Refusal.MALFORMED_RESPONSE && error.errorClass === Refusal.UNAVAILABLE);
     ok.close();
   } finally {
     await closeHttp(server);

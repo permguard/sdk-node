@@ -18,7 +18,7 @@
 // Nothing here prints, traces or logs a secret, a key or a token.
 
 import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
-import { promises as fs, readFileSync, statSync } from "node:fs";
+import { promises as fs, lstatSync, readFileSync, statSync } from "node:fs";
 import { ProofKey } from "./dpop";
 import { Refusal } from "./errors";
 import { Secret } from "./secret";
@@ -161,7 +161,7 @@ class AttestationFiles {
     const stamp = [cert, key].map((each) => `${each.ino}:${each.size}:${each.mtimeMs}:${each.ctimeMs}`).join("|");
     if (this.held?.stamp !== stamp) {
       const chain = readFileSync(this.cert, "utf8");
-      const attestation = attested(chain, readPrivate(this.key, "the attestation's key").toString("utf8"), this.cert);
+      const attestation = attested(chain, readPrivate(this.key, "the private key").toString("utf8"), this.cert);
       this.held = { stamp, attested: this.held?.attested.digest === attestation.digest ? this.held.attested : attestation };
     }
     return this.held.attested;
@@ -238,17 +238,20 @@ function closingQuote(text: string): number {
 }
 
 /**
- * The bytes of a file that holds a secret, read only when no one but its owner can read it, or,
- * for a file of root's, its group and owner (`chmod 600` or `440`, a mounted secret's). Windows has
- * no such mode: there the file's ACL is its owner's to keep.
+ * The bytes of a file that holds a secret, read as the Permguard CLI reads its secret key file, in
+ * its words: the reader's own file, named, not linked to, that nobody else may read (`chmod 600`),
+ * or a file root owns that its group may only read (`chmod 440`), as an orchestrator mounts a
+ * secret. On Windows Node reads no access list: the README says so.
  */
 export function readPrivate(path: string, what: string): Buffer {
   try {
     if (process.platform !== "win32") {
+      const linked = lstatSync(path).isSymbolicLink();
       const held = statSync(path);
       if (!held.isFile()) throw new Error("is not a regular file");
       const reader = process.getuid?.();
       if (held.uid === reader) {
+        if (linked) throw new Error("is a link: name the file itself");
         if ((held.mode & 0o077) !== 0) throw new Error("may be read by others than its owner: chmod 600 it");
       } else if (held.uid === 0) {
         if ((held.mode & 0o037) !== 0) throw new Error("is root's and may be written by its group or read by others: chmod 440 it");
@@ -258,7 +261,7 @@ export function readPrivate(path: string, what: string): Buffer {
     }
     return readFileSync(path);
   } catch (error) {
-    throw usage(`${what} ${path} ${error instanceof Error ? error.message : String(error)}`);
+    throw usage(`${what} ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

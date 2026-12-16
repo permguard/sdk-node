@@ -69,7 +69,7 @@ export function exchange(url: URL, init: ExchangeInit): Promise<Answer> {
         response.on("data", (chunk: Buffer) => {
           size += chunk.length;
           if (size > MAX_ANSWER_BYTES) {
-            const oversized = new Error(`the answer of ${init.peer} exceeds ${MAX_ANSWER_BYTES} bytes`);
+            const oversized = new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, `the answer of ${init.peer} exceeds ${MAX_ANSWER_BYTES} bytes`);
             settle(() => reject(oversized));
             request.destroy(oversized);
             return;

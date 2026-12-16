@@ -24,7 +24,7 @@ test("the SDK's codes are the registry's", () => {
     [Refusal.USAGE, "validation"],
     ["invalid_argument", "validation"],
     ["invalid_selector", "validation"],
-    ["malformed_response", Refusal.UNAVAILABLE],
+    [Refusal.MALFORMED_RESPONSE, Refusal.UNAVAILABLE],
     ["unauthenticated", null],
     ["use_dpop_nonce", null],
   ];

@@ -184,7 +184,8 @@ function decoded(answer: Answer): unknown {
   try {
     return JSON.parse(raw);
   } catch (error) {
-    throw new Error(`decode Permguard HTTP response: ${error instanceof Error ? error.message : String(error)}`);
+    // An answer that does not read as the contract's: never a server not reached.
+    throw new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, `the data plane's answer does not read: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

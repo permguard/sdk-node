@@ -10,6 +10,8 @@ export class Refusal extends Error {
   static readonly CONNECT_FAILED = "connect_failed";
   /** The code of a client configured or called wrongly: a credential missing, unreadable or given twice. */
   static readonly USAGE = "usage";
+  /** The code of an answer that does not read as the contract's: the data plane's, the Platform Plane's document or the token answer. */
+  static readonly MALFORMED_RESPONSE = "malformed_response";
   /** The class of a server reached that is not the Plane the client named. */
   static readonly CONFLICT = "conflict";
   /** The code of a server reached that is not the data plane named: its certificate does not name `resource` as its URI SAN. */

@@ -119,7 +119,7 @@ export function authorityOf(document: unknown): AuthorityPlane {
     if (!issuer) throw new Error("the Authority Plane's issuer is missing");
     return { identifier: named.toString(), url: url.toString().replace(/\/$/, ""), issuer };
   } catch (error) {
-    throw new Refusal(Refusal.UNAVAILABLE, "malformed_response", `the Platform Plane's document does not read: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, `the Platform Plane's document does not read: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
