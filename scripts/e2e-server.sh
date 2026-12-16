@@ -80,7 +80,8 @@ def listener(port, cert, client_auth=""):
     return ('      addr: 127.0.0.1:%d\n      public_url: "https://localhost:%d"\n      tls:\n        cert: tls/%s.pem\n        key: tls/%s.key\n%s'
             % (port, port, cert, cert, "        client_auth: attestation\n" if client_auth else ""))
 cp, dp = 6443 + offset, 7443 + offset
-text = listeners(text, "controlPlane", cp, listener(cp, "server"), listener(cp, "server"))
+# Each Plane serves its own attestation, which the CLI proves by its URI SAN.
+text = listeners(text, "controlPlane", cp, listener(cp, "control-plane"), listener(cp, "control-plane"))
 text = listeners(text, "dataPlane", dp, listener(dp, "data-plane"), listener(dp + 1, "data-plane", "attestation"))
 open(target, "w").write(text)
 PY

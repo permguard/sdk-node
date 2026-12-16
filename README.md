@@ -83,6 +83,7 @@ A ledger whose manifest declares other profiles is asked with the profile's name
 
 | Field             | What it says                                                            |
 | ----------------- | ----------------------------------------------------------------------- |
+| `tenant`          | the tenant the zone belongs to; `application` when left out             |
 | `zone`, `ledger`  | the ledger whose policies decide, in its zone                           |
 | `profile`         | the profile of the ledger's manifest that selects the partitions to run |
 | `subject`         | who asks: a type and an id, with optional properties                    |

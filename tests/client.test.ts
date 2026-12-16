@@ -286,6 +286,16 @@ test("wire mapping preserves presence and rejects lossy JSON numbers", () => {
   }
 });
 
+test("the tenant beside the zone is sent on both transports, and left out when absent", () => {
+  const tenant = "0198f2aa-0000-7000-8000-000000000077";
+  const named = { zone: "acme", ledger: "documents", tenant };
+  assert.equal(requestToJson(named).tenant, tenant);
+  assert.equal(requestToProto(named).tenant, tenant);
+  const left = { zone: "acme", ledger: "documents" };
+  assert.equal("tenant" in requestToJson(left), false);
+  assert.equal(requestToProto(left).tenant, "");
+});
+
 test("endpoints reject embedded credentials", () => {
   assert.throws(
     () => new Client("http://user:secret@pdp.example"),

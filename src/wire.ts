@@ -29,6 +29,7 @@ type WireObject = Record<string, unknown>;
 export function requestToJson(request: EvaluateRequest): WireObject {
   validateRequest(request);
   const result: WireObject = { zone: request.zone, ledger: request.ledger };
+  put(result, "tenant", request.tenant);
   put(result, "profile", request.profile);
   put(result, "subject", entityToJson(request.subject));
   put(result, "resource", entityToJson(request.resource));
@@ -96,6 +97,7 @@ export function configurationFromJson(value: unknown): Configuration {
 export function requestToProto(request: EvaluateRequest): pb.EvaluateRequest {
   validateRequest(request);
   return pb.EvaluateRequest.create({
+    tenant: request.tenant ?? "",
     zone: request.zone,
     ledger: request.ledger,
     // A set profile or nonce is sent even when empty, as over HTTP: the plane refuses an empty

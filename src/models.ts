@@ -45,6 +45,11 @@ export interface EvaluationOptions {
 }
 
 export interface EvaluateRequest {
+  /**
+   * The tenant the zone belongs to: `administration`, `application` or a UUID in lower case;
+   * `application` when left out. The zone is looked for among that tenant's alone.
+   */
+  tenant?: string;
   zone: string;
   ledger: string;
   profile?: string;

@@ -90,6 +90,12 @@ for (const [name, endpoint] of [
       const missing = { ...ask("alice"), ledger: "nope" };
       assert.equal(await refusalCode(client.evaluate(missing)), "forbidden");
 
+      // The tenant beside the zone: `application`, the zone's own, decides as when left out;
+      // another tenant holds no such zone, so the request is refused, never decided.
+      assert.ok((await client.evaluate({ ...ask("alice"), tenant: "application" })).decision);
+      const elsewhere = { ...ask("alice"), tenant: "0198f2aa-0000-7000-8000-000000000077" };
+      assert.equal(await refusalCode(client.evaluate(elsewhere)), "forbidden");
+
       // The caller is authenticated: a nonce asks for a signed response, and the plane signs it.
       const signed = await client.evaluate({ ...ask("alice"), requestNonce: "ZTJlLW5vbmNlLTE2LWJ5dGVz" });
       assert.ok(signed.attestation?.signature, "the plane's attestation");

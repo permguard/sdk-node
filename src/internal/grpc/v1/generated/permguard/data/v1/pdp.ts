@@ -235,6 +235,15 @@ export interface EvaluateRequest {
      * @generated from protobuf field: optional string request_nonce = 14;
      */
     requestNonce?: string;
+    /**
+     * The tenant the zone belongs to: `administration`, `application` or a UUID
+     * in lower case; `application` when empty. The zone and the ledger are
+     * looked for among that tenant's alone: one of another tenant is, to this
+     * request, one the plane does not serve.
+     *
+     * @generated from protobuf field: string tenant = 15;
+     */
+    tenant: string;
 }
 /**
  * The two audiences of one reason.
@@ -1308,7 +1317,8 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
             { no: 11, name: "evaluations_semantic", kind: "enum", T: () => ["permguard.data.v1.EvaluationsSemantic", EvaluationsSemantic, "EVALUATIONS_SEMANTIC_"] },
             { no: 12, name: "request_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 13, name: "partition_inputs", kind: "map", K: 9 /*ScalarType.STRING*/, V: { kind: "message", T: () => PartitionInput } },
-            { no: 14, name: "request_nonce", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ }
+            { no: 14, name: "request_nonce", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
+            { no: 15, name: "tenant", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<EvaluateRequest>): EvaluateRequest {
@@ -1319,6 +1329,7 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
         message.evaluationsSemantic = 0;
         message.requestId = "";
         message.partitionInputs = {};
+        message.tenant = "";
         if (value !== undefined)
             reflectionMergePartial<EvaluateRequest>(this, message, value);
         return message;
@@ -1366,6 +1377,9 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
                     break;
                 case /* optional string request_nonce */ 14:
                     message.requestNonce = reader.string();
+                    break;
+                case /* string tenant */ 15:
+                    message.tenant = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1438,6 +1452,9 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
         /* optional string request_nonce = 14; */
         if (message.requestNonce !== undefined)
             writer.tag(14, WireType.LengthDelimited).string(message.requestNonce);
+        /* string tenant = 15; */
+        if (message.tenant !== "")
+            writer.tag(15, WireType.LengthDelimited).string(message.tenant);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
