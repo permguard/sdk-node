@@ -318,7 +318,7 @@ test("expectIdentifier: the data plane's certificate names the resource, or noth
   try {
     assert.equal((await good.evaluate(ask)).decision, true);
     const refused = await refusal(wrong.evaluate(ask));
-    assert.equal(refused.code, Refusal.UNREACHABLE);
+    assert.equal(refused.code, Refusal.CONNECT_FAILED);
     assert.match(refused.message, /is not permguard:\/\/acme.com\/global\/eu-west-1\/data-plane\/billing-dp-01/);
     assert.equal(other.admitted.length + other.refusals.length, 0);
   } finally {

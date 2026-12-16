@@ -37,7 +37,7 @@ export interface ExchangeInit {
 /**
  * Sends one request to `url` and reads its answer. The timeout bounds the whole call, the headers
  * `prepare` asks included; a call that fails in the client is a refusal, `unavailable/timeout` or
- * `unavailable/unreachable`, the same as over gRPC and in every Permguard SDK (BUG-0284), and the
+ * `unavailable/connect_failed`, the same as over gRPC and in every Permguard SDK (BUG-0284), and the
  * caller's own abort stays an `AbortError`.
  */
 export function exchange(url: URL, init: ExchangeInit): Promise<Answer> {
@@ -99,7 +99,7 @@ export function exchange(url: URL, init: ExchangeInit): Promise<Answer> {
         } else {
           // An answer never given: a refused, reset or closed connection, a name that does not
           // resolve, a TLS handshake that fails.
-          reject(new Refusal(Refusal.UNAVAILABLE, Refusal.UNREACHABLE, `${init.peer} could not be reached: ${error.message}`));
+          reject(new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, `${init.peer} could not be reached: ${error.message}`));
         }
       });
     }

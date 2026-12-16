@@ -166,7 +166,7 @@ function probe(endpoint: URL, attested: Attested | undefined, trust: ServerTrust
     );
     socket.on("timeout", () => socket.destroy(new Error(`no handshake within ${timeoutMs}ms`)));
     socket.on("error", (error) =>
-      reject(new Refusal(Refusal.UNAVAILABLE, Refusal.UNREACHABLE, `the data plane could not be reached: ${error.message}`)),
+      reject(new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, `the data plane could not be reached: ${error.message}`)),
     );
   });
 }
@@ -200,7 +200,7 @@ function mapError(error: unknown, signal?: AbortSignal): Error {
       });
     }
     if (error.code === "UNAVAILABLE") {
-      return new Refusal(Refusal.UNAVAILABLE, Refusal.UNREACHABLE, error.message, {
+      return new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, error.message, {
         grpcCode: error.code,
       });
     }

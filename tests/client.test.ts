@@ -566,7 +566,7 @@ test("a timeout and an unreachable plane are the same refusal on both transports
     for (const scheme of ["http", "grpc"]) {
       for (const [where, code] of [
         [port, Refusal.TIMEOUT],
-        [gone, Refusal.UNREACHABLE],
+        [gone, Refusal.CONNECT_FAILED],
       ] as const) {
         const client = new Client(`${scheme}://127.0.0.1:${where}`, { timeoutMs: 500 });
         try {
@@ -628,7 +628,7 @@ test("a peer that closes the connection or speaks no TLS is the same refusal on 
           (error: unknown) =>
             error instanceof Refusal &&
             error.errorClass === Refusal.UNAVAILABLE &&
-            error.code === Refusal.UNREACHABLE,
+            error.code === Refusal.CONNECT_FAILED,
           endpoint,
         );
       } finally {

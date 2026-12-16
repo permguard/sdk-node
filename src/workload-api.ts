@@ -60,11 +60,11 @@ export class WorkloadApi {
       });
       call.on("error", (error: Error) => {
         if (!answered) {
-          reject(new Refusal(Refusal.UNAVAILABLE, Refusal.UNREACHABLE, `the Workload API at ${this.socket} gave no SVID: ${error.message}`));
+          reject(new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, `the Workload API at ${this.socket} gave no SVID: ${error.message}`));
         }
       });
       call.on("end", () => {
-        if (!answered) reject(new Refusal(Refusal.UNAVAILABLE, Refusal.UNREACHABLE, `the Workload API at ${this.socket} gave no SVID`));
+        if (!answered) reject(new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, `the Workload API at ${this.socket} gave no SVID`));
       });
     }).finally(() => client.close());
   }
