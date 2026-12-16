@@ -51,18 +51,14 @@ export type Source =
   | { kind: "attestation"; read: () => Promise<Attested> }
   | { kind: "token"; token: Secret };
 
-/** The one credential a client signs in with, and where it finds the Authority Plane. */
+/** The one credential a client signs in with. */
 export class Credentials {
-  private constructor(
-    /** @internal */ readonly source: Source,
-    /** The Platform Plane's address: where the Authority Plane is learnt; none for a given token. */
-    readonly platformEndpoint: string | undefined,
-  ) {}
+  private constructor(/** @internal */ readonly source: Source) {}
 
   /**
    * The one credential the environment names: `PERMGUARD_SECRET_KEY_FILE`, `PERMGUARD_TLS_CERT_FILE`
-   * with `PERMGUARD_TLS_KEY_FILE`, or `SPIFFE_ENDPOINT_SOCKET`, with `PERMGUARD_PLATFORM_ENDPOINT`.
-   * None, or more than one, is refused: a client signs in with one credential.
+   * with `PERMGUARD_TLS_KEY_FILE`, or `SPIFFE_ENDPOINT_SOCKET`. None, or more than one, is
+   * refused: a client signs in with one credential.
    */
   static fromEnv(env: NodeJS.ProcessEnv = process.env): Credentials {
     const set = (name: string) => (env[name] ?? "").trim() || undefined;
@@ -70,7 +66,6 @@ export class Credentials {
     const cert = set("PERMGUARD_TLS_CERT_FILE");
     const key = set("PERMGUARD_TLS_KEY_FILE");
     const socket = set("SPIFFE_ENDPOINT_SOCKET");
-    const platformEndpoint = set("PERMGUARD_PLATFORM_ENDPOINT");
     const named = [secretKeyFile && "PERMGUARD_SECRET_KEY_FILE", (cert || key) && "PERMGUARD_TLS_CERT_FILE and PERMGUARD_TLS_KEY_FILE", socket && "SPIFFE_ENDPOINT_SOCKET"].filter(Boolean);
     if (named.length !== 1) {
       throw usage(
@@ -79,22 +74,22 @@ export class Credentials {
           : `the environment names ${named.join(", ")}: a client signs in with one credential`,
       );
     }
-    if (secretKeyFile) return Credentials.fromSecretKeyFile(secretKeyFile, { platformEndpoint });
+    if (secretKeyFile) return Credentials.fromSecretKeyFile(secretKeyFile);
     if (cert || key) {
       if (!cert || !key) throw usage("a certificate is named with its key: PERMGUARD_TLS_CERT_FILE and PERMGUARD_TLS_KEY_FILE");
-      return Credentials.fromFiles({ cert, key, platformEndpoint });
+      return Credentials.fromFiles({ cert, key });
     }
-    return Credentials.fromSpiffe({ socket, platformEndpoint });
+    return Credentials.fromSpiffe({ socket });
   }
 
   /** The certificate at `cert` and its private key at `key`, read again whenever they change. */
-  static fromFiles(options: { cert: string; key: string; platformEndpoint?: string }): Credentials {
+  static fromFiles(options: { cert: string; key: string }): Credentials {
     const files = new AttestationFiles(options.cert, options.key);
-    return new Credentials({ kind: "attestation", read: () => files.current() }, platform(options.platformEndpoint));
+    return new Credentials({ kind: "attestation", read: () => files.current() });
   }
 
   /** The access key and secret key of the key file `authority keys create` wrote. */
-  static fromSecretKeyFile(path: string, options: { platformEndpoint?: string } = {}): Credentials {
+  static fromSecretKeyFile(path: string): Credentials {
     const text = readPrivate(path, "the secret key file").toString("utf8");
     const line = (name: string) =>
       text
@@ -108,14 +103,14 @@ export class Credentials {
     if (!accessKey?.startsWith("pgak_") || !secretKey?.startsWith("pgsk_")) {
       throw usage(`${path} holds no access key: an \`access_key: pgak_…\` and a \`secret_key: pgsk_…\` line, as \`permguard authority keys create\` writes them`);
     }
-    return new Credentials({ kind: "access-key", accessKey, secretKey: new Secret(secretKey) }, platform(options.platformEndpoint));
+    return new Credentials({ kind: "access-key", accessKey, secretKey: new Secret(secretKey) });
   }
 
   /**
    * The X.509-SVID of the SPIFFE Workload API at `socket` (`SPIFFE_ENDPOINT_SOCKET` when left out),
    * the one of `id` when it gives several, fetched again at half its validity.
    */
-  static fromSpiffe(options: { socket?: string; id?: string; platformEndpoint?: string } = {}): Credentials {
+  static fromSpiffe(options: { socket?: string; id?: string } = {}): Credentials {
     const socket = options.socket ?? process.env.SPIFFE_ENDPOINT_SOCKET;
     if (!socket) throw usage("the SPIFFE Workload API is named by its socket: SPIFFE_ENDPOINT_SOCKET");
     const api = new WorkloadApi(socket, options.id);
@@ -130,7 +125,7 @@ export class Credentials {
       }
       return held.attested;
     };
-    return new Credentials({ kind: "attestation", read }, platform(options.platformEndpoint));
+    return new Credentials({ kind: "attestation", read });
   }
 
   /**
@@ -145,17 +140,8 @@ export class Credentials {
     if (claims !== undefined && claims.cnf !== undefined) {
       throw usage("the token is bound to a key (`cnf`): it is sent only beside that key, so give the SDK the credential instead");
     }
-    return new Credentials({ kind: "token", token: new Secret(trimmed) }, undefined);
+    return new Credentials({ kind: "token", token: new Secret(trimmed) });
   }
-}
-
-/** The Platform Plane's address, the one given or `PERMGUARD_PLATFORM_ENDPOINT`. */
-function platform(given: string | undefined): string {
-  const endpoint = (given ?? process.env.PERMGUARD_PLATFORM_ENDPOINT ?? "").trim();
-  if (!endpoint) {
-    throw usage("the SDK finds the Authority Plane at the Platform Plane: PERMGUARD_PLATFORM_ENDPOINT");
-  }
-  return endpoint;
 }
 
 /** An attestation kept in files: read again whenever they change, a new one only when what they hold changed. */

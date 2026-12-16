@@ -69,8 +69,8 @@ test("an access key gets a bearer for the data plane it names and holds it while
   const plane = await dataPlane(pki, "tls");
   const client = new Client(plane.url, {
     resource: DATA_PLANE,
-    credentials: Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint }),
-    ca: pki.ca,
+    credentials: Credentials.fromSecretKeyFile(secretKeyFile()),
+    caFile: pki.caFile, platformEndpoint: world.endpoint,
   });
   try {
     assert.equal((await client.evaluate(ask)).decision, true);
@@ -94,9 +94,9 @@ test("an access key gets a bearer for the data plane it names and holds it while
 test("no secret is ever printed: a credential and a client holding a token show none", async () => {
   const world = await platform();
   const plane = await dataPlane(pki, "tls");
-  const credentials = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint });
+  const credentials = Credentials.fromSecretKeyFile(secretKeyFile());
   const given = "e30.eyJzdWIiOiJ4In0.dGhlLWdpdmVuLXNpZ25hdHVyZQ";
-  const client = new Client(plane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  const client = new Client(plane.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint });
   try {
     await client.evaluate(ask);
     const issued = world.authority.issued[0].token;
@@ -118,8 +118,8 @@ test("a token is obtained again when a third of its lifetime is left", async () 
   const plane = await dataPlane(pki, "tls");
   const client = new Client(plane.url, {
     resource: DATA_PLANE,
-    credentials: Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint }),
-    ca: pki.ca,
+    credentials: Credentials.fromSecretKeyFile(secretKeyFile()),
+    caFile: pki.caFile, platformEndpoint: world.endpoint,
   });
   try {
     await client.evaluate(ask);
@@ -137,11 +137,11 @@ test("a token is obtained again when a third of its lifetime is left", async () 
 
 test("sec_017_a_certificate_asks_the_token_of_the_listeners_profile: DPoP toward TLS, the certificate toward mTLS", async () => {
   const world = await platform();
-  const credentials = Credentials.fromFiles({ cert: orders.cert, key: orders.key, platformEndpoint: world.endpoint });
+  const credentials = Credentials.fromFiles({ cert: orders.cert, key: orders.key });
   const tlsPlane = await dataPlane(pki, "tls");
   const mtlsPlane = await dataPlane(pki, "mtls");
-  const overTls = new Client(tlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
-  const overMtls = new Client(mtlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  const overTls = new Client(tlsPlane.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint });
+  const overMtls = new Client(mtlsPlane.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint });
   try {
     assert.equal((await overTls.evaluate(ask)).decision, true);
     assert.equal((await overTls.evaluate(ask)).decision, true);
@@ -173,11 +173,11 @@ test("sec_017_a_certificate_asks_the_token_of_the_listeners_profile: DPoP toward
 
 test("sec_017_over_grpc: DPoP metadata with the nonce retry toward TLS, the certificate's token toward mTLS", async () => {
   const world = await platform();
-  const credentials = Credentials.fromFiles({ cert: orders.cert, key: orders.key, platformEndpoint: world.endpoint });
+  const credentials = Credentials.fromFiles({ cert: orders.cert, key: orders.key });
   const tlsPlane = await grpcDataPlane(pki, "tls");
   const mtlsPlane = await grpcDataPlane(pki, "mtls");
-  const overTls = new Client(tlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
-  const overMtls = new Client(mtlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  const overTls = new Client(tlsPlane.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint });
+  const overMtls = new Client(mtlsPlane.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint });
   try {
     assert.equal((await overTls.evaluate(ask)).decision, true);
     assert.equal((await overTls.evaluate(ask)).decision, true);
@@ -199,11 +199,11 @@ test("an access key or a given token never reaches an mTLS listener: tls_client_
   const http = await dataPlane(pki, "mtls");
   const grpc = await grpcDataPlane(pki, "mtls");
   const token = Credentials.fromToken("e30.eyJzdWIiOiJ4In0.c2ln");
-  const key = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint });
+  const key = Credentials.fromSecretKeyFile(secretKeyFile());
   try {
     for (const url of [http.url, grpc.url]) {
       for (const credentials of [key, token]) {
-        const client = new Client(url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+        const client = new Client(url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint });
         const refused = await refusal(client.evaluate(ask));
         assert.equal(refused.code, Refusal.TLS_CLIENT_CERTIFICATE_REQUIRED, `${url}: ${refused.message}`);
         client.close();
@@ -220,7 +220,7 @@ test("an access key or a given token never reaches an mTLS listener: tls_client_
 test("a given token is a bearer on TLS listeners, and a token bound to a key is refused (SEC-004)", async () => {
   const plane = await dataPlane(pki, "tls");
   const payload = (body: object) => `e30.${Buffer.from(JSON.stringify(body)).toString("base64url")}.c2ln`;
-  const client = new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(payload({ aud: DATA_PLANE })), ca: pki.ca });
+  const client = new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(payload({ aud: DATA_PLANE })), caFile: pki.caFile });
   try {
     assert.equal((await client.evaluate(ask)).decision, true);
     assert.deepEqual(plane.admitted.map((call) => [call.scheme, call.profile]), [["Bearer", "bearer"]]);
@@ -244,8 +244,8 @@ test("sec_020_a_rotated_certificate_gets_its_own_token_and_its_own_connection", 
   const plane = await dataPlane(pki, "mtls");
   const client = new Client(plane.url, {
     resource: DATA_PLANE,
-    credentials: Credentials.fromFiles({ ...rotating, platformEndpoint: world.endpoint }),
-    ca: pki.ca,
+    credentials: Credentials.fromFiles({ ...rotating }),
+    caFile: pki.caFile, platformEndpoint: world.endpoint,
   });
   try {
     await client.evaluate(ask);
@@ -272,8 +272,8 @@ test("a token the client did not ask is never sent: another destination, issuer 
     const plane = await dataPlane(pki, "mtls");
     const client = new Client(plane.url, {
       resource: DATA_PLANE,
-      credentials: Credentials.fromFiles({ cert: orders.cert, key: orders.key, platformEndpoint: world.endpoint }),
-      ca: pki.ca,
+      credentials: Credentials.fromFiles({ cert: orders.cert, key: orders.key }),
+      caFile: pki.caFile, platformEndpoint: world.endpoint,
     });
     try {
       const refused = await refusal(client.evaluate(ask));
@@ -292,8 +292,8 @@ test("an Authority Plane that binds every token gets an access key's token bound
   const plane = await dataPlane(pki, "tls");
   const client = new Client(plane.url, {
     resource: DATA_PLANE,
-    credentials: Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint }),
-    ca: pki.ca,
+    credentials: Credentials.fromSecretKeyFile(secretKeyFile()),
+    caFile: pki.caFile, platformEndpoint: world.endpoint,
   });
   try {
     assert.equal((await client.evaluate(ask)).decision, true);
@@ -312,19 +312,42 @@ test("expectIdentifier: the data plane's certificate names the resource, or noth
   const world = await platform();
   const named = await dataPlane(pki, "tls");
   const other = await dataPlane(pki, "tls", pki.issue("dp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02", { usage: "serverAuth" }));
-  const credentials = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint });
-  const good = new Client(named.url, { resource: DATA_PLANE, credentials, ca: pki.ca, expectIdentifier: true });
-  const wrong = new Client(other.url, { resource: DATA_PLANE, credentials, ca: pki.ca, expectIdentifier: true });
+  const credentials = Credentials.fromSecretKeyFile(secretKeyFile());
+  const good = new Client(named.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint, expectIdentifier: true });
+  const wrong = new Client(other.url, { resource: DATA_PLANE, credentials, caFile: pki.caFile, platformEndpoint: world.endpoint, expectIdentifier: true });
   try {
     assert.equal((await good.evaluate(ask)).decision, true);
     const refused = await refusal(wrong.evaluate(ask));
-    assert.equal(refused.code, Refusal.CONNECT_FAILED);
+    assert.equal(refused.errorClass, Refusal.CONFLICT);
+    assert.equal(refused.code, Refusal.IDENTITY_MISMATCH);
     assert.match(refused.message, /is not permguard:\/\/acme.com\/global\/eu-west-1\/data-plane\/billing-dp-01/);
     assert.equal(other.admitted.length + other.refusals.length, 0);
   } finally {
     good.close();
     wrong.close();
     await named.close();
+    await other.close();
+    await world.close();
+  }
+});
+
+test("expectIdentifier over gRPC: a data plane that is not the resource is refused identity_mismatch", async () => {
+  const world = await platform();
+  const other = await grpcDataPlane(pki, "tls", pki.issue("gdp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02", { usage: "serverAuth" }));
+  // With a credential, whose own handshake tells the listener's profile, and without one.
+  const clients = [
+    new Client(other.url, { resource: DATA_PLANE, credentials: Credentials.fromSecretKeyFile(secretKeyFile()), caFile: pki.caFile, platformEndpoint: world.endpoint, expectIdentifier: true }),
+    new Client(other.url, { resource: DATA_PLANE, caFile: pki.caFile, expectIdentifier: true }),
+  ];
+  try {
+    for (const client of clients) {
+      const refused = await refusal(client.evaluate(ask));
+      assert.equal(refused.errorClass, Refusal.CONFLICT);
+      assert.equal(refused.code, Refusal.IDENTITY_MISMATCH);
+    }
+    assert.equal(other.admitted.length + other.refusals.length, 0);
+  } finally {
+    for (const client of clients) client.close();
     await other.close();
     await world.close();
   }
@@ -341,7 +364,10 @@ test("a client signs in with one credential, from the environment or named, over
   usage(() => Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint }));
   usage(() => Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_SECRET_KEY_FILE: secretKeyFile(), SPIFFE_ENDPOINT_SOCKET: "unix:///tmp/agent.sock" }));
   usage(() => Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_TLS_CERT_FILE: orders.cert }));
-  usage(() => Credentials.fromEnv({ PERMGUARD_SECRET_KEY_FILE: secretKeyFile(), PERMGUARD_PLATFORM_ENDPOINT: "" }));
+  // A credential that gets its tokens needs the Platform Plane: `platformEndpoint` or PERMGUARD_PLATFORM_ENDPOINT.
+  if (!process.env.PERMGUARD_PLATFORM_ENDPOINT) {
+    usage(() => new Client("https://localhost:7443", { resource: DATA_PLANE, credentials: Credentials.fromEnv({ PERMGUARD_SECRET_KEY_FILE: secretKeyFile() }) }));
+  }
   assert.ok(Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_SECRET_KEY_FILE: secretKeyFile() }));
   assert.ok(Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_TLS_CERT_FILE: orders.cert, PERMGUARD_TLS_KEY_FILE: orders.key }));
 
@@ -349,9 +375,9 @@ test("a client signs in with one credential, from the environment or named, over
   const open = pki.path("open.key");
   writeFileSync(open, `access_key: ${ACCESS_KEY}\nsecret_key: ${SECRET_KEY}\n`);
   chmodSync(open, 0o644);
-  if (process.platform !== "win32") usage(() => Credentials.fromSecretKeyFile(open, { platformEndpoint }));
+  if (process.platform !== "win32") usage(() => Credentials.fromSecretKeyFile(open));
 
-  const credentials = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint });
+  const credentials = Credentials.fromSecretKeyFile(secretKeyFile());
   usage(() => new Client("http://localhost:7443", { resource: DATA_PLANE, credentials }));
   usage(() => new Client("grpc://localhost:7443", { resource: DATA_PLANE, credentials }));
   usage(() => new Client("https://localhost:7443", { credentials }));
@@ -363,8 +389,7 @@ test("a client signs in with one credential, from the environment or named, over
     return true;
   });
   // The Platform Plane is read over verified TLS only.
-  const clear = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: "http://platform.acme.test:11443" });
-  usage(() => new Client("https://localhost:7443", { resource: DATA_PLANE, credentials: clear }));
+  usage(() => new Client("https://localhost:7443", { resource: DATA_PLANE, credentials, platformEndpoint: "http://platform.acme.test:11443" }));
 });
 
 test("an attestation holds exactly one URI SAN, and the key of its certificate", async () => {
@@ -374,8 +399,9 @@ test("an attestation holds exactly one URI SAN, and the key of its certificate",
     for (const files of [{ cert: twice.cert, key: twice.key }, { cert: orders.cert, key: twice.key }]) {
       const client = new Client(plane.url, {
         resource: DATA_PLANE,
-        credentials: Credentials.fromFiles({ ...files, platformEndpoint: "https://localhost:1" }),
-        ca: pki.ca,
+        credentials: Credentials.fromFiles({ ...files }),
+        caFile: pki.caFile,
+        platformEndpoint: "https://localhost:1",
       });
       assert.equal((await refusal(client.evaluate(ask))).code, Refusal.USAGE);
       client.close();
@@ -413,7 +439,7 @@ test("an X.509-SVID of the SPIFFE Workload API is the credential: its SPIFFE ID 
   const world = await platform();
   const plane = await dataPlane(pki, "mtls");
   const client = (id?: string) =>
-    new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromSpiffe({ socket, id, platformEndpoint: world.endpoint }), ca: pki.ca });
+    new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromSpiffe({ socket, id }), caFile: pki.caFile, platformEndpoint: world.endpoint });
   try {
     // Two SVIDs and none named: which one is the client's is the caller's to say.
     const unnamed = client();

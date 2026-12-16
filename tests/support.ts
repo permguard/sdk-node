@@ -50,12 +50,15 @@ export const SECRET_KEY = "pgsk_TESTSECRET";
 export class Pki {
   readonly dir = mkdtempSync(join(tmpdir(), "permguard-sdk-node-"));
   readonly ca: string;
+  /** The CA's certificate file, as `caFile` names it. */
+  readonly caFile: string;
 
   constructor() {
     this.openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
       "-keyout", this.path("ca.key"), "-out", this.path("ca.pem"), "-subj", "/CN=acme test CA",
       "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign");
     this.ca = this.read("ca.pem");
+    this.caFile = this.path("ca.pem");
   }
 
   path(name: string): string {
@@ -340,8 +343,7 @@ export function checkCall(call: {
 }
 
 /** A data plane's gRPC listener, TLS or mTLS, checking each call as `checkCall` does. */
-export async function grpcDataPlane(pki: Pki, mode: "tls" | "mtls") {
-  const certificate = pki.issue(`gdp-${randomBytes(4).toString("hex")}`, `DNS:localhost,URI:${DATA_PLANE}`, { usage: "serverAuth" });
+export async function grpcDataPlane(pki: Pki, mode: "tls" | "mtls", certificate = pki.issue(`gdp-${randomBytes(4).toString("hex")}`, `DNS:localhost,URI:${DATA_PLANE}`, { usage: "serverAuth" })) {
   const server = new GrpcServer();
   const admitted: Omit<Admitted, "connection">[] = [];
   const refusals: string[] = [];

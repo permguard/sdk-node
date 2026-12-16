@@ -118,7 +118,7 @@ export class GrpcTransport implements Transport {
         }
       }
     } catch (error) {
-      throw mapError(error, options.signal);
+      throw mapError(error, options.signal, this.trust);
     }
   }
 
@@ -135,7 +135,10 @@ export class GrpcTransport implements Transport {
           this.trust.checkServerIdentity === undefined ? {} : { checkServerIdentity: this.trust.checkServerIdentity },
         )
       : ChannelCredentials.createInsecure();
-    const transport = new ProtobufGrpcTransport({ host: this.endpoint.host, channelCredentials: credentials, clientOptions: this.clientOptions });
+    // The channel connects to the data plane itself: no proxy of the environment (`grpc_proxy`,
+    // `https_proxy`, `http_proxy`) stands between it and the listener its connection is for.
+    const clientOptions = { ...this.clientOptions, "grpc.enable_http_proxy": 0 };
+    const transport = new ProtobufGrpcTransport({ host: this.endpoint.host, channelCredentials: credentials, clientOptions });
     this.channel = { transport, client: new PolicyDecisionPointClient(transport), digest };
     return this.channel;
   }
@@ -166,7 +169,11 @@ function probe(endpoint: URL, attested: Attested | undefined, trust: ServerTrust
     );
     socket.on("timeout", () => socket.destroy(new Error(`no handshake within ${timeoutMs}ms`)));
     socket.on("error", (error) =>
-      reject(new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, `the data plane could not be reached: ${error.message}`)),
+      reject(
+        error instanceof Refusal
+          ? error
+          : new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, `the data plane could not be reached: ${error.message}`),
+      ),
     );
   });
 }
@@ -184,7 +191,7 @@ function refuseAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw abortError(signal);
 }
 
-function mapError(error: unknown, signal?: AbortSignal): Error {
+function mapError(error: unknown, signal: AbortSignal | undefined, trust: ServerTrust): Error {
   if (signal?.aborted) return abortError(signal);
   if (!(error instanceof RpcError)) {
     return error instanceof Error ? error : new Error(String(error));
@@ -200,6 +207,9 @@ function mapError(error: unknown, signal?: AbortSignal): Error {
       });
     }
     if (error.code === "UNAVAILABLE") {
+      // A server reached whose certificate is not the data plane expected: the gRPC library says so
+      // only in its message, so the refusal the check made is the answer.
+      if (trust.mismatch?.refused !== undefined) return trust.mismatch.refused;
       return new Refusal(Refusal.UNAVAILABLE, Refusal.CONNECT_FAILED, error.message, {
         grpcCode: error.code,
       });

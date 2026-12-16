@@ -57,9 +57,11 @@ export class TokenSource {
     private readonly resource: string,
     /** The trust anchors of the Platform and Authority Planes' certificates; the system's when none. */
     private readonly ca: string | Buffer | undefined,
+    /** The Platform Plane's address, where the Authority Plane is learnt; none for a given token. */
+    platformEndpoint: string | undefined,
   ) {
     this.source = credentials.source;
-    this.platform = credentials.platformEndpoint === undefined ? undefined : new Platform(credentials.platformEndpoint, ca);
+    this.platform = platformEndpoint === undefined ? undefined : new Platform(platformEndpoint, ca);
   }
 
   /** The attestation a connection shows, read now; none for an access key or a token. */

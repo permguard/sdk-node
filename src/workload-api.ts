@@ -35,7 +35,7 @@ export class WorkloadApi {
 
   /** The SVID the API gives now: its certificate chain and its key, PEM. */
   fetch(): Promise<{ chain: string; key: string }> {
-    const client = new GrpcClient(this.target, credentials.createInsecure());
+    const client = new GrpcClient(this.target, credentials.createInsecure(), { "grpc.enable_http_proxy": 0 });
     const metadata = new Metadata();
     metadata.set("workload.spiffe.io", "true");
     return new Promise<{ chain: string; key: string }>((resolve, reject) => {

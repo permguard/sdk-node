@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PeerCertificate } from "node:tls";
+import type { Refusal } from "./errors";
 import type {
   Configuration,
   EvaluateRequest,
@@ -19,6 +20,8 @@ export interface ServerTrust {
   ca?: string | Buffer;
   /** Checks the certificate beyond its DNS name: its URI SAN, with `expectIdentifier`. */
   checkServerIdentity?: (host: string, certificate: PeerCertificate) => Error | undefined;
+  /** The refusal of the last server whose certificate was not the identifier expected. */
+  mismatch?: { refused?: Refusal };
 }
 
 /** The TLS options of `trust`, only those it sets: Node refuses an option set to `undefined`. */

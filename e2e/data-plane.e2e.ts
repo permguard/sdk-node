@@ -54,10 +54,11 @@ const world = setup();
 const options = (credentials?: Credentials): ClientOptions => ({
   resource: world.resource,
   credentials,
-  ca: readFileSync(world.ca),
+  caFile: world.ca,
+  platformEndpoint: world.platform,
   expectIdentifier: true,
 });
-const certificate = () => Credentials.fromFiles({ cert: world.certificate, key: world.key, platformEndpoint: world.platform });
+const certificate = () => Credentials.fromFiles({ cert: world.certificate, key: world.key });
 
 // With a certificate, over both listeners: a DPoP-bound token on the TLS one, a certificate-bound
 // token on the mTLS one; a permit with its evidence, a deny, a batch, a refusal, a signed response
@@ -105,7 +106,7 @@ for (const [name, endpoint] of [
 }
 
 test("an access key asks a real data plane over TLS, and never over mutual TLS", async () => {
-  const credentials = Credentials.fromSecretKeyFile(world.secretKeyFile, { platformEndpoint: world.platform });
+  const credentials = Credentials.fromSecretKeyFile(world.secretKeyFile);
   const overTls = new Client(world.http, options(credentials));
   const overMtls = new Client(world.grpc, options(credentials));
   try {

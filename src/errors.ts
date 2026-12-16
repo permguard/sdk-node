@@ -10,6 +10,10 @@ export class Refusal extends Error {
   static readonly CONNECT_FAILED = "connect_failed";
   /** The code of a client configured or called wrongly: a credential missing, unreadable or given twice. */
   static readonly USAGE = "usage";
+  /** The class of a server reached that is not the Plane the client named. */
+  static readonly CONFLICT = "conflict";
+  /** The code of a server reached that is not the data plane named: its certificate does not name `resource` as its URI SAN. */
+  static readonly IDENTITY_MISMATCH = "identity_mismatch";
   /** The code of a listener that asks for a client certificate a client signing in with an access key or a token has not. */
   static readonly TLS_CLIENT_CERTIFICATE_REQUIRED = "tls_client_certificate_required";
 

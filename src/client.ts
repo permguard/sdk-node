@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ClientOptions as GrpcClientOptions } from "@grpc/grpc-js";
+import { readFileSync } from "node:fs";
 import * as tls from "node:tls";
 import { type Credentials, uriSans, usage } from "./credentials";
+import { Refusal } from "./errors";
 import { GrpcTransport } from "./grpc-transport";
 import { HttpTransport } from "./http-transport";
 import { Identifier } from "./identifier";
@@ -21,10 +23,15 @@ export interface ClientOptions {
   /** The one credential the client signs in with; none for a listener that asks for none. */
   credentials?: Credentials;
   /**
-   * The trust anchors, PEM, of the data plane's, the Platform Plane's and the Authority Plane's
-   * certificates; the system's when none.
+   * The Platform Plane's address, where the client reads the Authority Plane its tokens are asked
+   * of; `PERMGUARD_PLATFORM_ENDPOINT` when not set.
    */
-  ca?: string | Buffer;
+  platformEndpoint?: string;
+  /**
+   * A PEM file of the authorities the data plane's, the Platform Plane's and the Authority Plane's
+   * certificates are checked against, read when the client is built; the system's when none.
+   */
+  caFile?: string;
   /**
    * Checks that the data plane's certificate names `resource` as its URI SAN, beside its DNS
    * name: a decision then comes from that Plane.
@@ -61,11 +68,13 @@ export class Client {
     if (options.expectIdentifier && (resource === undefined || !secure)) {
       throw usage("`expectIdentifier` checks the certificate of an https:// or grpcs:// endpoint against `resource`");
     }
-    const trust: ServerTrust = {
-      ca: options.ca,
-      checkServerIdentity: options.expectIdentifier ? expecting(resource!) : undefined,
-    };
-    const source = options.credentials === undefined ? undefined : new TokenSource(options.credentials, resource!, options.ca);
+    const ca = options.caFile === undefined ? undefined : caOf(options.caFile);
+    const trust: ServerTrust = { ca, mismatch: {} };
+    if (options.expectIdentifier) trust.checkServerIdentity = expecting(resource!, trust.mismatch!);
+    const source =
+      options.credentials === undefined
+        ? undefined
+        : new TokenSource(options.credentials, resource!, ca, platformEndpointOf(options.credentials, options.platformEndpoint));
     switch (parsed.protocol) {
       case "http:":
       case "https:":
@@ -123,16 +132,47 @@ function dataPlane(text: string): string {
   return identifier.toString();
 }
 
-/** The server's DNS name checked as always, then its URI SAN against `resource`. */
-function expecting(resource: string): ServerTrust["checkServerIdentity"] {
+/**
+ * The server's DNS name checked as always, then its URI SAN against `resource`: a server reached
+ * that is not that data plane is refused `identity_mismatch`, class `conflict`, kept in `held` for
+ * the gRPC library, which reports a failed handshake by its message alone.
+ */
+function expecting(resource: string, held: { refused?: Refusal }): ServerTrust["checkServerIdentity"] {
   return (host, certificate) => {
     const failed = tls.checkServerIdentity(host, certificate);
     if (failed !== undefined) return failed;
     const uris = uriSans(certificate.subjectaltname);
-    return uris.includes(resource)
+    held.refused = uris.includes(resource)
       ? undefined
-      : new Error(`the server at ${host} is not ${resource}: its certificate names ${uris.join(", ") || "no URI"}`);
+      : new Refusal(
+          Refusal.CONFLICT,
+          Refusal.IDENTITY_MISMATCH,
+          `the server at ${host} is not ${resource}: its certificate names ${uris.join(", ") || "no URI"}`,
+        );
+    return held.refused;
   };
+}
+
+/** The PEM authorities of the CA file at `path`, read now. */
+function caOf(path: string): string {
+  let pem: string;
+  try {
+    pem = readFileSync(path, "utf8");
+  } catch (error) {
+    throw usage(`the CA file ${path} cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!pem.includes("-----BEGIN CERTIFICATE-----")) throw usage(`the CA file ${path} holds no PEM certificate`);
+  return pem;
+}
+
+/** The Platform Plane's address of a credential that gets its tokens: the one given or `PERMGUARD_PLATFORM_ENDPOINT`. */
+function platformEndpointOf(credentials: Credentials, given: string | undefined): string | undefined {
+  if (credentials.source.kind === "token") return undefined;
+  const endpoint = (given ?? process.env.PERMGUARD_PLATFORM_ENDPOINT ?? "").trim();
+  if (!endpoint) {
+    throw usage("the SDK finds the Authority Plane at the Platform Plane: `platformEndpoint` or PERMGUARD_PLATFORM_ENDPOINT");
+  }
+  return endpoint;
 }
 
 function timeout(value: number): number {
