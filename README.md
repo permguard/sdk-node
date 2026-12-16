@@ -187,14 +187,14 @@ const response = await client.evaluate(request, {
 });
 ```
 
-| Option              | Sets                                                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `resource`          | the data plane's identifier, the one destination every token is asked for                     |
-| `credentials`       | the one credential the client signs in with, see below                                        |
+| Option              | Sets                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| `resource`          | the data plane's identifier, the one destination every token is asked for                        |
+| `credentials`       | the one credential the client signs in with, see below                                           |
 | `ca`                | the trust anchors, PEM, of the data plane's, Platform Plane's and Authority Plane's certificates |
-| `expectIdentifier`  | checks that the data plane's certificate names `resource` as its URI SAN                       |
-| `timeoutMs`         | the timeout of every call                                                                     |
-| `grpcClientOptions` | the options of the gRPC client                                                                |
+| `expectIdentifier`  | checks that the data plane's certificate names `resource` as its URI SAN                         |
+| `timeoutMs`         | the timeout of every call                                                                        |
+| `grpcClientOptions` | the options of the gRPC client                                                                   |
 
 Every call also takes its own `timeoutMs` and an `AbortSignal`.
 `getConfiguration` reads the data plane's discovery document.
@@ -205,12 +205,12 @@ A data plane admits a call only with an access token of the Authority Plane, for
 The SDK gets the token itself: it reads a credential from files, asks the token for the `resource` you name, holds it, and asks a new one when a third of its lifetime is left.
 It never takes the destination from what a server says, and it never sends a token anywhere but to the data plane it was asked for.
 
-| Credential  | Environment                                          | Factory                                      |
-| ----------- | ---------------------------------------------------- | -------------------------------------------- |
-| Access key  | `PERMGUARD_SECRET_KEY_FILE`                          | `Credentials.fromSecretKeyFile(path)`        |
-| Certificate | `PERMGUARD_TLS_CERT_FILE`, `PERMGUARD_TLS_KEY_FILE`  | `Credentials.fromFiles({ cert, key })`       |
-| SPIFFE      | `SPIFFE_ENDPOINT_SOCKET`                             | `Credentials.fromSpiffe({ socket, id })`     |
-| Token       |                                                      | `Credentials.fromToken(token)`               |
+| Credential  | Environment                                         | Factory                                  |
+| ----------- | --------------------------------------------------- | ---------------------------------------- |
+| Access key  | `PERMGUARD_SECRET_KEY_FILE`                         | `Credentials.fromSecretKeyFile(path)`    |
+| Certificate | `PERMGUARD_TLS_CERT_FILE`, `PERMGUARD_TLS_KEY_FILE` | `Credentials.fromFiles({ cert, key })`   |
+| SPIFFE      | `SPIFFE_ENDPOINT_SOCKET`                            | `Credentials.fromSpiffe({ socket, id })` |
+| Token       |                                                     | `Credentials.fromToken(token)`           |
 
 `Credentials.fromEnv()` takes the one credential the environment names; none, or more than one, is refused with code `usage`.
 Every credential but a given token also needs the Platform Plane's address, `PERMGUARD_PLATFORM_ENDPOINT`, or `platformEndpoint` beside the files: the SDK reads there the Authority Plane's address and the issuer its tokens carry, once at start and again every five minutes.
@@ -226,10 +226,10 @@ PERMGUARD_TLS_KEY_FILE=/etc/orders/permguard/orders.key
 A certificate, or an SVID, is the attestation of a workload: its one URI SAN is its identifier, such as `permguard://acme.com/global/eu-west-1/application/orders`.
 The SDK always offers it on the wire, and asks the token of the listener's profile, which the TLS handshake tells:
 
-| Credential                | Listener in TLS                                                | Listener in mutual TLS                                       |
-| ------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
-| Certificate or SVID       | `Authorization: DPoP`, a token bound to the key, and a proof    | `Authorization: Bearer`, a token bound to the certificate    |
-| Access key or given token | `Authorization: Bearer`                                        | refused, code `tls_client_certificate_required`             |
+| Credential                | Listener in TLS                                              | Listener in mutual TLS                                    |
+| ------------------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
+| Certificate or SVID       | `Authorization: DPoP`, a token bound to the key, and a proof | `Authorization: Bearer`, a token bound to the certificate |
+| Access key or given token | `Authorization: Bearer`                                      | refused, code `tls_client_certificate_required`           |
 
 A DPoP proof is signed with the certificate's own key, EC P-256 or P-384, Ed25519 or RSA, and carries the nonce the listener's replica gave the connection: the first call of a connection is refused once with `use_dpop_nonce` and signed again, and a second refusal is the answer.
 When an Authority Plane binds every token, as under `regulated`, an access key's token is bound to a key the SDK generates and keeps in memory for the client's life.
@@ -262,13 +262,13 @@ Selector.parse("plane/data/tenant/application/profile/native/*").covers(resource
 Selector.parse("plane/data/tenant/application/zone/0198f2aa-0000-7000-8000-000000000010/*"); // refused: no profile
 ```
 
-| Type         | What it is                                                                        |
-| ------------ | --------------------------------------------------------------------------------- |
-| `Identifier` | `permguard://{org}/{partition}/{region}/{kind}[/{name}]`, a principal or a tenant's application |
-| `Prefix`     | whole segments of identifiers, ending with `/`, with `covers`                     |
-| `Reference`  | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger |
+| Type         | What it is                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| `Identifier` | `permguard://{org}/{partition}/{region}/{kind}[/{name}]`, a principal or a tenant's application   |
+| `Prefix`     | whole segments of identifiers, ending with `/`, with `covers`                                     |
+| `Reference`  | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger              |
 | `Resource`   | what a call names: `host`, or `plane/<plane>[/tenant/<t>[/profile/native/zone/<z>[/ledger/<l>]]]` |
-| `Selector`   | what a scope reaches, segment by segment, with `covers`                           |
+| `Selector`   | what a scope reaches, segment by segment, with `covers`                                           |
 
 They are tested against the shared vectors of Permguard's contracts, as Permguard's own parser and every other SDK are.
 

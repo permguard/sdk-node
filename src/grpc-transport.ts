@@ -130,7 +130,7 @@ export class GrpcTransport implements Transport {
     const credentials = this.secure
       ? ChannelCredentials.createSsl(
           this.trust.ca === undefined ? null : Buffer.from(this.trust.ca as string),
-          attested === undefined ? null : Buffer.from(attested.key),
+          attested === undefined ? null : Buffer.from(attested.key.reveal()),
           attested === undefined ? null : Buffer.from(attested.chain),
           this.trust.checkServerIdentity === undefined ? {} : { checkServerIdentity: this.trust.checkServerIdentity },
         )
@@ -155,7 +155,7 @@ function probe(endpoint: URL, attested: Attested | undefined, trust: ServerTrust
         servername: isIP(endpoint.hostname) ? undefined : endpoint.hostname,
         ALPNProtocols: ["h2"],
         ...tlsOptionsOf(trust),
-        ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key }),
+        ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key.reveal() }),
         timeout: timeoutMs,
       },
       () => {

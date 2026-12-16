@@ -84,8 +84,10 @@ for (const [name, endpoint] of [
         "the batch",
       );
 
+      // A ledger named that the plane does not hold is refused as one the token does not reach:
+      // the plane tells nothing of what exists outside a caller's scope.
       const missing = { ...ask("alice"), ledger: "nope" };
-      assert.equal(await refusalCode(client.evaluate(missing)), "ledger_not_served");
+      assert.equal(await refusalCode(client.evaluate(missing)), "forbidden");
 
       // The caller is authenticated: a nonce asks for a signed response, and the plane signs it.
       const signed = await client.evaluate({ ...ask("alice"), requestNonce: "ZTJlLW5vbmNlLTE2LWJ5dGVz" });

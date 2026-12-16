@@ -26,6 +26,7 @@ import { ProofKey } from "./dpop";
 import { classOfStatus, Refusal } from "./errors";
 import { exchange, header, jsonOf } from "./exchange";
 import { type AuthorityPlane, Platform } from "./platform";
+import { Secret } from "./secret";
 
 const TOKEN_PATH = "/authority/v1/token";
 const TOKEN_TIMEOUT_MS = 10_000;
@@ -35,7 +36,7 @@ export type Profile = "bearer" | "dpop" | "certificate";
 
 /** A token held: what it is, its profile, and when it is renewed and when it ends, in milliseconds. */
 interface Issued {
-  token: string;
+  token: Secret;
   profile: Profile;
   renewAt: number;
   expiresAt: number;
@@ -79,13 +80,14 @@ export class TokenSource {
   ): Promise<Record<string, string>> {
     if (this.source.kind === "token") {
       this.refuseMtls(listener, "a token");
-      return { authorization: `Bearer ${this.source.token}` };
+      return { authorization: `Bearer ${this.source.token.reveal()}` };
     }
     // The profile first: a listener this credential cannot reach is refused before anything is asked.
     const issued = await this.token(this.profileFor(listener), attested);
-    if (issued.profile !== "dpop") return { authorization: `Bearer ${issued.token}` };
+    const token = issued.token.reveal();
+    if (issued.profile !== "dpop") return { authorization: `Bearer ${token}` };
     const key = attested?.proofKey ?? this.bound!;
-    return { authorization: `DPoP ${issued.token}`, dpop: key.proof(method, url, issued.token, nonce) };
+    return { authorization: `DPoP ${token}`, dpop: key.proof(method, url, token, nonce) };
   }
 
   /** The listener refused the token: the next request obtains another. */
@@ -161,7 +163,7 @@ export class TokenSource {
     const form = new URLSearchParams({ grant_type: "client_credentials", resource: this.resource });
     const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
     if (this.source.kind === "access-key") {
-      const pair = `${encodeURIComponent(this.source.accessKey)}:${encodeURIComponent(this.source.secretKey)}`;
+      const pair = `${encodeURIComponent(this.source.accessKey)}:${encodeURIComponent(this.source.secretKey.reveal())}`;
       headers.authorization = `Basic ${Buffer.from(pair).toString("base64")}`;
     } else {
       form.set("client_id", attested!.identifier);
@@ -173,7 +175,7 @@ export class TokenSource {
       keepAlive: true,
       maxSockets: 1,
       ...(this.ca === undefined ? {} : { ca: this.ca }),
-      ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key }),
+      ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key.reveal() }),
     });
     const startedAt = Date.now();
     try {
@@ -234,7 +236,7 @@ export class TokenSource {
     if (lifetime === 0) throw refused("the token endpoint gave no lifetime");
     // Counted from the ask, never from the answer; never past the attestation's end.
     const expiresAt = Math.min(startedAt + lifetime, attested === undefined ? Infinity : attested.notAfter * 1000);
-    return { token, profile, expiresAt, renewAt: Math.min(startedAt + (lifetime * 2) / 3, expiresAt) };
+    return { token: new Secret(token), profile, expiresAt, renewAt: Math.min(startedAt + (lifetime * 2) / 3, expiresAt) };
   }
 }
 

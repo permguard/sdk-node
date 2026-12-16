@@ -21,6 +21,7 @@ import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
 import { promises as fs, readFileSync, statSync } from "node:fs";
 import { ProofKey } from "./dpop";
 import { Refusal } from "./errors";
+import { Secret } from "./secret";
 import { WorkloadApi } from "./workload-api";
 
 /** How the listener a connection reached authenticates its callers, as its handshake showed. */
@@ -33,7 +34,7 @@ export interface Attested {
   /** The certificate and the chain after it, PEM. */
   readonly chain: string;
   /** The private key, PEM PKCS#8: shown on a handshake, never printed. */
-  readonly key: string;
+  readonly key: Secret;
   /** The SHA-256 of the certificate in DER, base64url: what `cnf.x5t#S256` names. */
   readonly x5t: string;
   /** The key a DPoP proof is signed with: its thumbprint is what `cnf.jkt` names. */
@@ -46,9 +47,9 @@ export interface Attested {
 
 /** What a credential is, as the SDK uses it. */
 export type Source =
-  | { kind: "access-key"; accessKey: string; secretKey: string }
+  | { kind: "access-key"; accessKey: string; secretKey: Secret }
   | { kind: "attestation"; read: () => Promise<Attested> }
-  | { kind: "token"; token: string };
+  | { kind: "token"; token: Secret };
 
 /** The one credential a client signs in with, and where it finds the Authority Plane. */
 export class Credentials {
@@ -107,7 +108,7 @@ export class Credentials {
     if (!accessKey?.startsWith("pgak_") || !secretKey?.startsWith("pgsk_")) {
       throw usage(`${path} holds no access key: an \`access_key: pgak_…\` and a \`secret_key: pgsk_…\` line, as \`permguard authority keys create\` writes them`);
     }
-    return new Credentials({ kind: "access-key", accessKey, secretKey }, platform(options.platformEndpoint));
+    return new Credentials({ kind: "access-key", accessKey, secretKey: new Secret(secretKey) }, platform(options.platformEndpoint));
   }
 
   /**
@@ -144,7 +145,7 @@ export class Credentials {
     if (claims !== undefined && claims.cnf !== undefined) {
       throw usage("the token is bound to a key (`cnf`): it is sent only beside that key, so give the SDK the credential instead");
     }
-    return new Credentials({ kind: "token", token: trimmed }, undefined);
+    return new Credentials({ kind: "token", token: new Secret(trimmed) }, undefined);
   }
 }
 
@@ -209,7 +210,7 @@ export function attested(chain: string, keyPem: string, named: string): Attested
   return {
     identifier: uris[0],
     chain,
-    key: pkcs8,
+    key: new Secret(pkcs8),
     x5t: createHash("sha256").update(certificate.raw).digest("base64url"),
     proofKey,
     notAfter: Math.floor(Date.parse(certificate.validTo) / 1000),

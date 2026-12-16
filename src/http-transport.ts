@@ -147,7 +147,7 @@ export class HttpTransport implements Transport {
           keepAlive: true,
           maxSockets: 1,
           ...tlsOptionsOf(this.trust),
-          ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key }),
+          ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key.reveal() }),
         }),
         digest,
       }

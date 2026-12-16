@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { copyFileSync, chmodSync, writeFileSync } from "node:fs";
 import test from "node:test";
+import { inspect } from "node:util";
 import { Client, Credentials, type EvaluateRequest, Refusal } from "../src";
 import { authorityOf } from "../src/platform";
 import {
@@ -83,6 +84,28 @@ test("an access key gets a bearer for the data plane it names and holds it while
       plane.admitted.map((call) => call.profile),
       ["bearer", "bearer"],
     );
+  } finally {
+    client.close();
+    await plane.close();
+    await world.close();
+  }
+});
+
+test("no secret is ever printed: a credential and a client holding a token show none", async () => {
+  const world = await platform();
+  const plane = await dataPlane(pki, "tls");
+  const credentials = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint });
+  const given = "e30.eyJzdWIiOiJ4In0.dGhlLWdpdmVuLXNpZ25hdHVyZQ";
+  const client = new Client(plane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  try {
+    await client.evaluate(ask);
+    const issued = world.authority.issued[0].token;
+    for (const shown of [inspect(credentials, { depth: 20 }), JSON.stringify(credentials), inspect(client, { depth: 20 })]) {
+      assert.ok(!shown.includes(SECRET_KEY), "the secret key");
+      assert.ok(!shown.includes(issued), "the token held");
+    }
+    const token = Credentials.fromToken(given);
+    assert.ok(!inspect(token, { depth: 20 }).includes(given) && !JSON.stringify(token).includes(given), "a given token");
   } finally {
     client.close();
     await plane.close();
