@@ -1,0 +1,410 @@
+// Copyright (c) 2022 Nitro Agility S.r.l.
+// SPDX-License-Identifier: Apache-2.0
+
+// The SDK's credential, its tokens and the way they travel (`req1-iam-community.md` SDKs, Token
+// profiles, Accept or refuse, Exchange it for a token, Platform Plane), against the Platform,
+// Authority and data planes of `support.ts`, which check what they receive as the real ones do.
+
+import assert from "node:assert/strict";
+import { copyFileSync, chmodSync, writeFileSync } from "node:fs";
+import test from "node:test";
+import { Client, Credentials, type EvaluateRequest, Refusal } from "../src";
+import { authorityOf } from "../src/platform";
+import {
+  ACCESS_KEY,
+  type AuthorityQuirks,
+  authorityPlane,
+  claims,
+  DATA_PLANE,
+  dataPlane,
+  grpcDataPlane,
+  json,
+  ORDERS,
+  Pki,
+  platformDocument,
+  SECRET_KEY,
+  serve,
+  workloadApi,
+} from "./support";
+
+const pki = new Pki();
+const orders = pki.issue("orders", `URI:${ORDERS}`);
+const localhost = pki.issue("localhost", "DNS:localhost", { usage: "serverAuth" });
+const ask: EvaluateRequest = { zone: "acme", ledger: "main", subject: { type: "User", id: "alice" }, action: { name: "read" } };
+
+/** A Platform Plane naming an Authority Plane with `quirks`; both closed by `close`. */
+async function platform(quirks: AuthorityQuirks = {}) {
+  const authority = await authorityPlane(pki, quirks);
+  const served = await serve(pki, localhost, "tls", (_request, _body, response) => json(response, 200, platformDocument(authority.url)));
+  return {
+    endpoint: served.url,
+    authority,
+    close: async () => {
+      await served.close();
+      await authority.close();
+    },
+  };
+}
+
+function secretKeyFile(): string {
+  const path = pki.path("billing.key");
+  writeFileSync(path, `access_key: ${ACCESS_KEY}\nsecret_key: ${SECRET_KEY}\n`, { mode: 0o600 });
+  chmodSync(path, 0o600);
+  return path;
+}
+
+async function refusal(call: Promise<unknown>): Promise<Refusal> {
+  try {
+    await call;
+  } catch (error) {
+    assert.ok(error instanceof Refusal, `a refusal, not ${error}`);
+    return error;
+  }
+  assert.fail("a refusal, not an answer");
+}
+
+test("an access key gets a bearer for the data plane it names and holds it while it serves", async () => {
+  const world = await platform();
+  const plane = await dataPlane(pki, "tls");
+  const client = new Client(plane.url, {
+    resource: DATA_PLANE,
+    credentials: Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint }),
+    ca: pki.ca,
+  });
+  try {
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.equal(world.authority.issued.length, 1, "one token, held");
+    const [issued] = world.authority.issued;
+    assert.equal(issued.accessKey, ACCESS_KEY);
+    assert.equal(issued.tokenType, "Bearer");
+    assert.equal(claims(issued.token).aud, DATA_PLANE, "its destination");
+    assert.deepEqual(
+      plane.admitted.map((call) => call.profile),
+      ["bearer", "bearer"],
+    );
+  } finally {
+    client.close();
+    await plane.close();
+    await world.close();
+  }
+});
+
+test("a token is obtained again when a third of its lifetime is left", async () => {
+  const world = await platform({ lifetime: 1 });
+  const plane = await dataPlane(pki, "tls");
+  const client = new Client(plane.url, {
+    resource: DATA_PLANE,
+    credentials: Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint }),
+    ca: pki.ca,
+  });
+  try {
+    await client.evaluate(ask);
+    await client.evaluate(ask);
+    assert.equal(world.authority.issued.length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await client.evaluate(ask);
+    assert.equal(world.authority.issued.length, 2, "renewed past two thirds of a second");
+  } finally {
+    client.close();
+    await plane.close();
+    await world.close();
+  }
+});
+
+test("sec_017_a_certificate_asks_the_token_of_the_listeners_profile: DPoP toward TLS, the certificate toward mTLS", async () => {
+  const world = await platform();
+  const credentials = Credentials.fromFiles({ cert: orders.cert, key: orders.key, platformEndpoint: world.endpoint });
+  const tlsPlane = await dataPlane(pki, "tls");
+  const mtlsPlane = await dataPlane(pki, "mtls");
+  const overTls = new Client(tlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  const overMtls = new Client(mtlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  try {
+    assert.equal((await overTls.evaluate(ask)).decision, true);
+    assert.equal((await overTls.evaluate(ask)).decision, true);
+    assert.equal((await overMtls.evaluate(ask)).decision, true);
+
+    const [dpop, bound] = world.authority.issued;
+    assert.equal(dpop.clientId, ORDERS, "the SAN URI is the client_id");
+    assert.equal(dpop.proof, true);
+    assert.equal(dpop.tokenType, "DPoP");
+    assert.ok((claims(dpop.token).cnf as Record<string, string>).jkt);
+    assert.equal(bound.proof, false);
+    assert.equal(bound.tokenType, "Bearer");
+    assert.equal((claims(bound.token).cnf as Record<string, string>)["x5t#S256"], bound.certificate);
+
+    assert.deepEqual(tlsPlane.admitted.map((call) => call.profile), ["dpop", "dpop"]);
+    // The first proof of a connection carries no nonce: refused once, signed again with it, and
+    // the connection's next call carries it from the first.
+    assert.deepEqual(tlsPlane.refusals, ["nonce"]);
+    assert.equal(tlsPlane.admitted[0].connection, tlsPlane.admitted[1].connection, "one connection, its nonce kept");
+    assert.deepEqual(mtlsPlane.admitted.map((call) => [call.profile, call.certificate]), [["certificate", bound.certificate]]);
+  } finally {
+    overTls.close();
+    overMtls.close();
+    await tlsPlane.close();
+    await mtlsPlane.close();
+    await world.close();
+  }
+});
+
+test("sec_017_over_grpc: DPoP metadata with the nonce retry toward TLS, the certificate's token toward mTLS", async () => {
+  const world = await platform();
+  const credentials = Credentials.fromFiles({ cert: orders.cert, key: orders.key, platformEndpoint: world.endpoint });
+  const tlsPlane = await grpcDataPlane(pki, "tls");
+  const mtlsPlane = await grpcDataPlane(pki, "mtls");
+  const overTls = new Client(tlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  const overMtls = new Client(mtlsPlane.url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+  try {
+    assert.equal((await overTls.evaluate(ask)).decision, true);
+    assert.equal((await overTls.evaluate(ask)).decision, true);
+    assert.equal((await overMtls.evaluate(ask)).decision, true);
+    assert.deepEqual(tlsPlane.admitted.map((call) => call.profile), ["dpop", "dpop"]);
+    assert.deepEqual(tlsPlane.refusals, ["nonce"], "one nonce retry, then the channel keeps it");
+    assert.deepEqual(mtlsPlane.admitted.map((call) => call.profile), ["certificate"]);
+  } finally {
+    overTls.close();
+    overMtls.close();
+    await tlsPlane.close();
+    await mtlsPlane.close();
+    await world.close();
+  }
+});
+
+test("an access key or a given token never reaches an mTLS listener: tls_client_certificate_required", async () => {
+  const world = await platform();
+  const http = await dataPlane(pki, "mtls");
+  const grpc = await grpcDataPlane(pki, "mtls");
+  const token = Credentials.fromToken("e30.eyJzdWIiOiJ4In0.c2ln");
+  const key = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint });
+  try {
+    for (const url of [http.url, grpc.url]) {
+      for (const credentials of [key, token]) {
+        const client = new Client(url, { resource: DATA_PLANE, credentials, ca: pki.ca });
+        const refused = await refusal(client.evaluate(ask));
+        assert.equal(refused.code, Refusal.TLS_CLIENT_CERTIFICATE_REQUIRED, `${url}: ${refused.message}`);
+        client.close();
+      }
+    }
+    assert.equal(world.authority.issued.length, 0, "no token asked for a listener it cannot reach");
+  } finally {
+    await http.close();
+    await grpc.close();
+    await world.close();
+  }
+});
+
+test("a given token is a bearer on TLS listeners, and a token bound to a key is refused (SEC-004)", async () => {
+  const plane = await dataPlane(pki, "tls");
+  const payload = (body: object) => `e30.${Buffer.from(JSON.stringify(body)).toString("base64url")}.c2ln`;
+  const client = new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(payload({ aud: DATA_PLANE })), ca: pki.ca });
+  try {
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.deepEqual(plane.admitted.map((call) => [call.scheme, call.profile]), [["Bearer", "bearer"]]);
+    assert.throws(() => Credentials.fromToken(payload({ aud: DATA_PLANE, cnf: { jkt: "x" } })), (error: unknown) => {
+      assert.ok(error instanceof Refusal);
+      assert.equal(error.code, Refusal.USAGE);
+      return true;
+    });
+  } finally {
+    client.close();
+    await plane.close();
+  }
+});
+
+test("sec_020_a_rotated_certificate_gets_its_own_token_and_its_own_connection", async () => {
+  const world = await platform();
+  const rotating = { cert: pki.path("rotating.pem"), key: pki.path("rotating.key") };
+  copyFileSync(orders.cert, rotating.cert);
+  copyFileSync(orders.key, rotating.key);
+  chmodSync(rotating.key, 0o600);
+  const plane = await dataPlane(pki, "mtls");
+  const client = new Client(plane.url, {
+    resource: DATA_PLANE,
+    credentials: Credentials.fromFiles({ ...rotating, platformEndpoint: world.endpoint }),
+    ca: pki.ca,
+  });
+  try {
+    await client.evaluate(ask);
+    // The same identifier, a new key: an Ed25519 one, whose proofs are EdDSA.
+    const renewed = pki.issue("orders-renewed", `URI:${ORDERS}`, { key: "ed25519" });
+    copyFileSync(renewed.cert, rotating.cert);
+    copyFileSync(renewed.key, rotating.key);
+    await client.evaluate(ask);
+    const [before, after] = plane.admitted;
+    assert.notEqual(before.certificate, after.certificate, "the connection shows the new certificate");
+    assert.notEqual(before.connection, after.connection, "on a new connection");
+    assert.equal(world.authority.issued.length, 2);
+    assert.equal(world.authority.issued[1].certificate, after.certificate, "its token is bound to it");
+  } finally {
+    client.close();
+    await plane.close();
+    await world.close();
+  }
+});
+
+test("a token the client did not ask is never sent: another destination, issuer or confirmation", async () => {
+  for (const quirks of [{ aud: "permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02" }, { iss: "https://another.test" }, { wrongConfirmation: true }]) {
+    const world = await platform(quirks);
+    const plane = await dataPlane(pki, "mtls");
+    const client = new Client(plane.url, {
+      resource: DATA_PLANE,
+      credentials: Credentials.fromFiles({ cert: orders.cert, key: orders.key, platformEndpoint: world.endpoint }),
+      ca: pki.ca,
+    });
+    try {
+      const refused = await refusal(client.evaluate(ask));
+      assert.equal(refused.code, "unauthenticated", JSON.stringify(quirks));
+      assert.equal(plane.admitted.length + plane.refusals.length, 0, "nothing reached the data plane");
+    } finally {
+      client.close();
+      await plane.close();
+      await world.close();
+    }
+  }
+});
+
+test("an Authority Plane that binds every token gets an access key's token bound to a key of the client's", async () => {
+  const world = await platform({ bindsEveryToken: true });
+  const plane = await dataPlane(pki, "tls");
+  const client = new Client(plane.url, {
+    resource: DATA_PLANE,
+    credentials: Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint }),
+    ca: pki.ca,
+  });
+  try {
+    assert.equal((await client.evaluate(ask)).decision, true);
+    const [issued] = world.authority.issued;
+    assert.equal(issued.accessKey, ACCESS_KEY);
+    assert.equal(issued.tokenType, "DPoP");
+    assert.deepEqual(plane.admitted.map((call) => call.profile), ["dpop"]);
+  } finally {
+    client.close();
+    await plane.close();
+    await world.close();
+  }
+});
+
+test("expectIdentifier: the data plane's certificate names the resource, or nothing is sent", async () => {
+  const world = await platform();
+  const named = await dataPlane(pki, "tls");
+  const other = await dataPlane(pki, "tls", pki.issue("dp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02", { usage: "serverAuth" }));
+  const credentials = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: world.endpoint });
+  const good = new Client(named.url, { resource: DATA_PLANE, credentials, ca: pki.ca, expectIdentifier: true });
+  const wrong = new Client(other.url, { resource: DATA_PLANE, credentials, ca: pki.ca, expectIdentifier: true });
+  try {
+    assert.equal((await good.evaluate(ask)).decision, true);
+    const refused = await refusal(wrong.evaluate(ask));
+    assert.equal(refused.code, Refusal.UNREACHABLE);
+    assert.match(refused.message, /is not permguard:\/\/acme.com\/global\/eu-west-1\/data-plane\/billing-dp-01/);
+    assert.equal(other.admitted.length + other.refusals.length, 0);
+  } finally {
+    good.close();
+    wrong.close();
+    await named.close();
+    await other.close();
+    await world.close();
+  }
+});
+
+test("a client signs in with one credential, from the environment or named, over TLS only", () => {
+  const usage = (make: () => unknown) =>
+    assert.throws(make, (error: unknown) => {
+      assert.ok(error instanceof Refusal, String(error));
+      assert.equal(error.code, Refusal.USAGE);
+      return true;
+    });
+  const platformEndpoint = "https://platform.acme.test:11443";
+  usage(() => Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint }));
+  usage(() => Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_SECRET_KEY_FILE: secretKeyFile(), SPIFFE_ENDPOINT_SOCKET: "unix:///tmp/agent.sock" }));
+  usage(() => Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_TLS_CERT_FILE: orders.cert }));
+  usage(() => Credentials.fromEnv({ PERMGUARD_SECRET_KEY_FILE: secretKeyFile(), PERMGUARD_PLATFORM_ENDPOINT: "" }));
+  assert.ok(Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_SECRET_KEY_FILE: secretKeyFile() }));
+  assert.ok(Credentials.fromEnv({ PERMGUARD_PLATFORM_ENDPOINT: platformEndpoint, PERMGUARD_TLS_CERT_FILE: orders.cert, PERMGUARD_TLS_KEY_FILE: orders.key }));
+
+  // A secret key others may read is refused (SEC-015).
+  const open = pki.path("open.key");
+  writeFileSync(open, `access_key: ${ACCESS_KEY}\nsecret_key: ${SECRET_KEY}\n`);
+  chmodSync(open, 0o644);
+  if (process.platform !== "win32") usage(() => Credentials.fromSecretKeyFile(open, { platformEndpoint }));
+
+  const credentials = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint });
+  usage(() => new Client("http://localhost:7443", { resource: DATA_PLANE, credentials }));
+  usage(() => new Client("grpc://localhost:7443", { resource: DATA_PLANE, credentials }));
+  usage(() => new Client("https://localhost:7443", { credentials }));
+  // The resource is a data plane's identifier, in its canonical form.
+  usage(() => new Client("https://localhost:7443", { resource: "permguard://acme.com/global/eu-west-1/control-plane/billing", credentials }));
+  assert.throws(() => new Client("https://localhost:7443", { resource: "permguard://ACME.com/global/eu-west-1/data-plane/billing-dp-01", credentials }), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.code, "invalid_argument");
+    return true;
+  });
+  // The Platform Plane is read over verified TLS only.
+  const clear = Credentials.fromSecretKeyFile(secretKeyFile(), { platformEndpoint: "http://platform.acme.test:11443" });
+  usage(() => new Client("https://localhost:7443", { resource: DATA_PLANE, credentials: clear }));
+});
+
+test("an attestation holds exactly one URI SAN, and the key of its certificate", async () => {
+  const twice = pki.issue("twice", `URI:${ORDERS},URI:permguard://acme.com/global/eu-west-1/application/other`);
+  const plane = await dataPlane(pki, "tls");
+  try {
+    for (const files of [{ cert: twice.cert, key: twice.key }, { cert: orders.cert, key: twice.key }]) {
+      const client = new Client(plane.url, {
+        resource: DATA_PLANE,
+        credentials: Credentials.fromFiles({ ...files, platformEndpoint: "https://localhost:1" }),
+        ca: pki.ca,
+      });
+      assert.equal((await refusal(client.evaluate(ask))).code, Refusal.USAGE);
+      client.close();
+    }
+  } finally {
+    await plane.close();
+  }
+});
+
+test("the Platform Plane's document names the Authority Plane of its own org and partition", () => {
+  const url = "https://ap.acme.test:8443";
+  assert.deepEqual(authorityOf(platformDocument(url)), {
+    identifier: "permguard://acme.com/global/eu-west-1/authority-plane",
+    url,
+    issuer: "https://issuer.acme.test",
+  });
+  for (const document of [
+    { ...(platformDocument(url) as object), version: 2 },
+    platformDocument("http://ap.acme.test:8443"),
+    platformDocument(url, "permguard://acme.org/global/eu-west-1/authority-plane"),
+    platformDocument(url, "permguard://acme.com/global/eu-west-1/control-plane/billing"),
+  ]) {
+    assert.throws(() => authorityOf(document), (error: unknown) => error instanceof Refusal && error.code === "malformed_response");
+  }
+});
+
+test("an X.509-SVID of the SPIFFE Workload API is the credential: its SPIFFE ID the client_id, its certificate shown", async () => {
+  const checkout = pki.issue("checkout", "URI:spiffe://acme.com/ns/checkout/sa/checkout");
+  const other = pki.issue("other", "URI:spiffe://acme.com/ns/checkout/sa/other");
+  const socket = `unix://${pki.path("agent.sock")}`;
+  const api = await workloadApi(socket, [
+    { id: "spiffe://acme.com/ns/checkout/sa/checkout", ...checkout },
+    { id: "spiffe://acme.com/ns/checkout/sa/other", ...other },
+  ]);
+  const world = await platform();
+  const plane = await dataPlane(pki, "mtls");
+  const client = (id?: string) =>
+    new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromSpiffe({ socket, id, platformEndpoint: world.endpoint }), ca: pki.ca });
+  try {
+    // Two SVIDs and none named: which one is the client's is the caller's to say.
+    const unnamed = client();
+    assert.equal((await refusal(unnamed.evaluate(ask))).code, Refusal.USAGE);
+    unnamed.close();
+    const named = client("spiffe://acme.com/ns/checkout/sa/checkout");
+    assert.equal((await named.evaluate(ask)).decision, true);
+    named.close();
+    assert.equal(world.authority.issued[0].clientId, "spiffe://acme.com/ns/checkout/sa/checkout");
+    assert.equal(plane.admitted[0].certificate, world.authority.issued[0].certificate, "the token bound to the SVID shown");
+    assert.ok(api.asked.every((flag) => flag === "true"), "every fetch carries workload.spiffe.io: true");
+  } finally {
+    await plane.close();
+    await world.close();
+    await api.close();
+  }
+});

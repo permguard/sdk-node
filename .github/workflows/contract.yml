@@ -1,8 +1,8 @@
 # Copyright (c) 2022 Nitro Agility S.r.l.
 # SPDX-License-Identifier: Apache-2.0
 
-# The SDK speaks the contract of the Permguard release PERMGUARD_CONTRACT pins, and works against
-# that release's data plane (BUG-0077). It runs on every push and pull request, not only on a
+# The SDK speaks the contract of the Permguard PERMGUARD_CONTRACT pins, a release or the commit it is
+# cut from, and works against that Permguard's data plane (BUG-0077). It runs on every push and pull request, not only on a
 # release, so a drift is seen when it is made.
 
 name: Contract
@@ -17,11 +17,11 @@ permissions:
 
 jobs:
   contract:
-    name: The contract is the pinned release's
+    name: The contract is the pinned Permguard's
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: pdp.proto is the one PERMGUARD_CONTRACT names
+      - name: pdp.proto and the shared vectors are the ones PERMGUARD_CONTRACT names
         run: bash scripts/check-contract.sh src/proto/permguard/data/v1/pdp.proto
 
   e2e:
@@ -33,12 +33,20 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - name: The pinned release, serving a ledger
+      # A commit pinned before its release has no binaries to download: they are built from it.
+      - name: The pinned commit, built when it is no release
+        run: |
+          pin="$(tr -d '[:space:]' < PERMGUARD_CONTRACT)"
+          if [[ "$pin" != v* ]]; then
+            git clone --quiet https://github.com/permguard/permguard "$RUNNER_TEMP/permguard-src"
+            git -C "$RUNNER_TEMP/permguard-src" checkout --quiet "$pin"
+            cargo build --release --locked --manifest-path "$RUNNER_TEMP/permguard-src/Cargo.toml" \
+              -p permguard-all-in-one -p permguard-cli
+            echo "E2E_BIN_DIR=$RUNNER_TEMP/permguard-src/target/release" >> "$GITHUB_ENV"
+          fi
+      - name: The pinned Permguard, serving a ledger
         run: echo "E2E_DIR=$(bash scripts/e2e-server.sh "$RUNNER_TEMP/permguard")" >> "$GITHUB_ENV"
-      - name: Permit, deny, batch and refusals over HTTP and gRPC
-        env:
-          E2E_HTTP: http://127.0.0.1:7443
-          E2E_GRPC: grpc://127.0.0.1:7443
+      - name: Every credential, over HTTP on TLS and gRPC on mutual TLS
         run: npm run test:e2e
       - name: The server's log
         if: failure()

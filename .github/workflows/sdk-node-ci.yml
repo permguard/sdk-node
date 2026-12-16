@@ -47,7 +47,7 @@ jobs:
     - name: Upgrade npm
       run: npm install -g npm@11
 
-    - name: pdp.proto is the one PERMGUARD_CONTRACT names
+    - name: pdp.proto and the shared vectors are the ones PERMGUARD_CONTRACT names
       run: bash scripts/check-contract.sh src/proto/permguard/data/v1/pdp.proto
 
     - name: Install dependencies

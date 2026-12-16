@@ -74,9 +74,7 @@ test("HTTP implements the native v1 contract and structured refusals", async () 
     });
   });
   const port = await listenHttp(server);
-  const client = new Client(`http://127.0.0.1:${port}`, {
-    headers: { authorization: "Bearer test" },
-  });
+  const client = new Client(`http://127.0.0.1:${port}`);
 
   try {
     const result = await client.evaluate({
@@ -196,9 +194,7 @@ test("gRPC uses permguard.data.v1 with batch, discovery, and metadata errors", a
   };
   server.addService(pdpService, implementation);
   const port = await listenGrpc(server);
-  const client = new Client(`grpc://127.0.0.1:${port}`, {
-    headers: { authorization: "Bearer test" },
-  });
+  const client = new Client(`grpc://127.0.0.1:${port}`);
 
   try {
     const result = await client.evaluate({
@@ -216,7 +212,8 @@ test("gRPC uses permguard.data.v1 with batch, discovery, and metadata errors", a
     assert.equal(result.decision, true);
     assert.equal(result.requestId, "r1");
     assert.deepEqual(result.context?.policies, ["policy-1"]);
-    assert.equal(authorization, "Bearer test");
+    // A client without a credential sends none.
+    assert.equal(authorization, "");
     assert.equal(batch.decision, false);
     assert.equal(batch.evaluations.length, 2);
     assert.equal(configuration.interface, "permguard.api.pdp.native.v1");
@@ -415,11 +412,13 @@ test("an HTTP timeout bounds the whole call (BUG-0309)", async () => {
 });
 
 test("an HTTP error whose body is not JSON is a refusal with its status (BUG-0282)", async () => {
+  // The answers, in the order the calls below ask them.
+  const cases = ["413", "401", "200"];
   const server = http.createServer((request, response) => {
     const ledger = new URL(request.url ?? "/", "http://x").searchParams.get("l");
     request.resume();
     request.on("end", () => {
-      const seen = request.headers["x-case"];
+      const seen = cases.shift();
       if (seen === "413") {
         response.writeHead(413, { "content-type": "text/plain" });
         response.end("length limit exceeded");
@@ -433,8 +432,7 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
     });
   });
   const port = await listenHttp(server);
-  const client = (value: string) =>
-    new Client(`http://127.0.0.1:${port}`, { headers: { "x-case": value } });
+  const client = (_case: string) => new Client(`http://127.0.0.1:${port}`);
   try {
     const big = client("413");
     await assert.rejects(big.evaluate(sample), (error: unknown) => {
