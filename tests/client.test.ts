@@ -432,9 +432,9 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
     });
   });
   const port = await listenHttp(server);
-  const client = (_case: string) => new Client(`http://127.0.0.1:${port}`);
+  const client = () => new Client(`http://127.0.0.1:${port}`);
   try {
-    const big = client("413");
+    const big = client();
     await assert.rejects(big.evaluate(sample), (error: unknown) => {
       assert.ok(error instanceof Refusal);
       assert.equal(error.httpStatus, 413);
@@ -444,7 +444,7 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
       return true;
     });
     big.close();
-    const empty = client("401");
+    const empty = client();
     await assert.rejects(empty.evaluate(sample), (error: unknown) => {
       assert.ok(error instanceof Refusal);
       assert.equal(error.httpStatus, 401);
@@ -452,7 +452,7 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
       return true;
     });
     empty.close();
-    const ok = client("200");
+    const ok = client();
     await assert.rejects(ok.evaluate(sample), /decode Permguard HTTP response/);
     ok.close();
   } finally {
