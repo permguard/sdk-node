@@ -584,6 +584,15 @@ export interface EventStore {
      * @generated from protobuf field: string profile = 3;
      */
     profile: string;
+    /**
+     * The tenant the zone belongs to: `administration`, `application` or a UUID
+     * in lower case; `application` when empty. The zone and the ledger are
+     * looked for among that tenant's alone: one of another tenant is, to this
+     * submission, one the plane does not serve.
+     *
+     * @generated from protobuf field: string tenant = 4;
+     */
+    tenant: string;
 }
 /**
  * The typed occurrence: which registered contract it is, and its payload.
@@ -2305,7 +2314,8 @@ class EventStore$Type extends MessageType<EventStore> {
         super("permguard.data.v1.EventStore", [
             { no: 1, name: "zone", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 2, name: "ledger", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "profile", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 3, name: "profile", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "tenant", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<EventStore>): EventStore {
@@ -2313,6 +2323,7 @@ class EventStore$Type extends MessageType<EventStore> {
         message.zone = "";
         message.ledger = "";
         message.profile = "";
+        message.tenant = "";
         if (value !== undefined)
             reflectionMergePartial<EventStore>(this, message, value);
         return message;
@@ -2330,6 +2341,9 @@ class EventStore$Type extends MessageType<EventStore> {
                     break;
                 case /* string profile */ 3:
                     message.profile = reader.string();
+                    break;
+                case /* string tenant */ 4:
+                    message.tenant = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -2352,6 +2366,9 @@ class EventStore$Type extends MessageType<EventStore> {
         /* string profile = 3; */
         if (message.profile !== "")
             writer.tag(3, WireType.LengthDelimited).string(message.profile);
+        /* string tenant = 4; */
+        if (message.tenant !== "")
+            writer.tag(4, WireType.LengthDelimited).string(message.tenant);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
