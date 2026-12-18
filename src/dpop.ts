@@ -15,6 +15,9 @@
 // | `iat`, `jti` | Now, and 128 random bits                                                           |
 // | `nonce`      | The one the connection was given, once it was given one                            |
 // | `ath`        | The SHA-256 of the access token, beside a token; none at the token endpoint        |
+//
+// The header and the claims are written in the order of the specification's example, the JWK's
+// `kty` first, so an Ed25519 proof is the DPoP vectors' to the byte.
 
 import {
   createHash,
@@ -47,12 +50,12 @@ export class ProofKey {
         if (alg === undefined) {
           throw new TypeError(`a proof is signed with EC P-256 or P-384, not ${exported.crv}`);
         }
-        return ProofKey.with(key, alg, { crv: exported.crv, kty: "EC", x: exported.x, y: exported.y });
+        return ProofKey.with(key, alg, { kty: "EC", crv: exported.crv, x: exported.x, y: exported.y });
       }
       case "ed25519":
-        return ProofKey.with(key, "EdDSA", { crv: "Ed25519", kty: "OKP", x: exported.x });
+        return ProofKey.with(key, "EdDSA", { kty: "OKP", crv: "Ed25519", x: exported.x });
       case "rsa":
-        return ProofKey.with(key, "PS256", { e: exported.e, kty: "RSA", n: exported.n });
+        return ProofKey.with(key, "PS256", { kty: "RSA", n: exported.n, e: exported.e });
       default:
         throw new TypeError(
           `a proof is signed with an EC P-256 or P-384, Ed25519 or RSA key, not ${key.asymmetricKeyType}`,
@@ -66,7 +69,9 @@ export class ProofKey {
   }
 
   private static with(key: KeyObject, alg: ProofKey["alg"], jwk: JsonWebKey): ProofKey {
-    return new ProofKey(key, alg, jwk, thumbprint(jwk));
+    const jkt = thumbprint(jwk);
+    if (jkt === undefined) throw new TypeError("the key has no thumbprint");
+    return new ProofKey(key, alg, jwk, jkt);
   }
 
   /**
@@ -74,15 +79,27 @@ export class ProofKey {
    * one, and the `nonce` the connection was given, once it was given one.
    */
   proof(method: string, url: string, token: string | undefined, nonce: string | undefined): string {
+    return this.proofWith(randomBytes(16).toString("base64url"), Math.floor(Date.now() / 1000), method, url, token, nonce);
+  }
+
+  /** The proof of `proof` with its `jti` and `iat` given: what the DPoP vectors fix. */
+  proofWith(
+    jti: string,
+    iat: number,
+    method: string,
+    url: string,
+    token: string | undefined,
+    nonce: string | undefined,
+  ): string {
     const target = new URL(url);
     target.search = "";
     target.hash = "";
     const header = { typ: "dpop+jwt", alg: this.alg, jwk: this.jwk };
     const payload: Record<string, unknown> = {
-      jti: randomBytes(16).toString("base64url"),
+      jti,
       htm: method.toUpperCase(),
       htu: target.toString(),
-      iat: Math.floor(Date.now() / 1000),
+      iat,
     };
     if (nonce !== undefined) payload.nonce = nonce;
     if (token !== undefined) payload.ath = createHash("sha256").update(token).digest("base64url");
@@ -108,11 +125,21 @@ export class ProofKey {
   }
 }
 
-/** The RFC 7638 thumbprint of `jwk`: its required members, in lexical order, with no spaces. */
-export function thumbprint(jwk: JsonWebKey): string {
-  const members = Object.keys(jwk)
-    .sort()
-    .map((name) => `${JSON.stringify(name)}:${JSON.stringify(jwk[name])}`);
+/** The members RFC 7638 computes the thumbprint of a key type on, in lexical order. */
+const REQUIRED: Record<string, readonly string[]> = {
+  EC: ["crv", "kty", "x", "y"],
+  OKP: ["crv", "kty", "x"],
+  RSA: ["e", "kty", "n"],
+};
+
+/**
+ * The RFC 7638 thumbprint of `jwk`: its required members, in lexical order, with no spaces, any
+ * other member left out. A key no proof carries, a symmetric one among them, has none.
+ */
+export function thumbprint(jwk: JsonWebKey): string | undefined {
+  const required = typeof jwk.kty === "string" && Object.hasOwn(REQUIRED, jwk.kty) ? REQUIRED[jwk.kty] : undefined;
+  if (required === undefined || required.some((name) => typeof jwk[name] !== "string")) return undefined;
+  const members = required.map((name) => `${JSON.stringify(name)}:${JSON.stringify(jwk[name])}`);
   return createHash("sha256").update(`{${members.join(",")}}`).digest("base64url");
 }
 

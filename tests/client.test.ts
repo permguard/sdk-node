@@ -303,6 +303,29 @@ test("endpoints reject embedded credentials", () => {
   );
 });
 
+test("an HTTP endpoint's path is where its calls go; a gRPC endpoint names none", async () => {
+  const paths: string[] = [];
+  const server = http.createServer((request, response) => {
+    paths.push(request.url ?? "");
+    request.resume();
+    request.on("end", () => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ decision: true }));
+    });
+  });
+  const port = await listenHttp(server);
+  const client = new Client(`http://127.0.0.1:${port}/billing/`);
+  try {
+    assert.equal((await client.evaluate(sample)).decision, true);
+    assert.deepEqual(paths, ["/billing/access/v1/evaluation"]);
+  } finally {
+    client.close();
+    server.close();
+  }
+  assert.throws(() => new Client("grpc://127.0.0.1:7443/billing"), /must not contain credentials, a path/);
+  assert.throws(() => new Client("https://127.0.0.1:7443/billing?x=1"), /must not contain credentials, a query/);
+});
+
 const sample: EvaluateRequest = {
   zone: "acme",
   ledger: "main",

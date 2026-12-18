@@ -172,6 +172,8 @@ An explicit empty object replaces them with no inputs, and the SDK keeps that di
 | `grpc://`  | `permguard.data.v1.PolicyDecisionPoint`        |
 | `grpcs://` | `permguard.data.v1.PolicyDecisionPoint` on TLS |
 
+An `http://` or `https://` endpoint may also name a path, where a gateway serves the data plane: `https://gateway.acme.example/billing` sends every call below `/billing`, and its DPoP proofs name that URL; a `grpc://` or `grpcs://` endpoint names none.
+
 ```typescript
 import { Client, Credentials } from "@permguard/permguard";
 
@@ -238,6 +240,7 @@ The SDK always offers it on the wire, and asks the token of the listener's profi
 | Access key or given token | `Authorization: Bearer`                                      | refused, code `tls_client_certificate_required`           |
 
 A DPoP proof is signed with the certificate's own key, EC P-256 or P-384, Ed25519 or RSA, and carries the nonce its connection's replica gave: refused `use_dpop_nonce`, the call is signed again with the new nonce and sent once more on the same connection, and a second refusal is the answer.
+Its proofs follow Permguard's DPoP vectors, in [tests/vectors](tests/vectors): an EC P-256 or P-384 key signs `ES256` or `ES384`, an Ed25519 key `EdDSA`, an RSA key `PS256`.
 When an Authority Plane binds every token, as under `regulated`, an access key's token is bound to a key the SDK generates and keeps in memory for the client's life.
 A rotated certificate gets its own token and its own connections, so a certificate, its token and the connection that shows them rotate together.
 A token the Authority Plane issues for another destination, by another issuer or bound to another key than the one asked is never sent: the call is refused with code `unauthenticated`.
@@ -283,7 +286,7 @@ They are tested against the shared vectors of Permguard's contracts, as Permguar
 This major version implements `permguard.api.pdp.native.v1`.
 Compatibility is tied to that versioned interface, not to a server minor version.
 
-The contract this release carries is the one of the Permguard [PERMGUARD_CONTRACT](PERMGUARD_CONTRACT) names, a release tag or, until the iteration's release, a commit: its `pdp.proto`, in `src/proto`, its shared vectors of identifiers and selectors, in `tests/vectors`, and its registry of stable codes, in `tests/contracts`.
+The contract this release carries is the one of the Permguard [PERMGUARD_CONTRACT](PERMGUARD_CONTRACT) names, a release tag or, until the iteration's release, a commit: its `pdp.proto`, in `src/proto`, its shared vectors of identifiers, selectors and DPoP proofs, in `tests/vectors`, and its registry of stable codes, in `tests/contracts`.
 CI fails when a copy differs from it, and runs the end-to-end tests against that Permguard's data plane, over HTTP on TLS and gRPC on mutual TLS, with a certificate and with an access key.
 An answer that does not read as the contract's, the data plane's, the Platform Plane's document or the Authority Plane's token answer, is refused `malformed_response`, class `unavailable`.
 It covers the decision interface: a request may ask for a signed response with `requestNonce`, and the answer carries the plane's `attestation` and each decision's `context.evidence`; the discovery document carries the version, lifecycle, limits and response signing.

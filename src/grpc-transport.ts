@@ -97,7 +97,7 @@ export class GrpcTransport implements Transport {
             channel.listener = undefined;
             throw error;
           });
-          const htu = `https://${this.endpoint.host}/${SERVICE}/${method}`;
+          const htu = grpcUrl(this.endpoint, `/${SERVICE}/${method}`);
           Object.assign(meta, await this.source.headers(await channel.listener, attested, "POST", htu, channel.nonce));
         }
         const timeout = deadline - Date.now();
@@ -246,4 +246,12 @@ function grpcClass(code: string): string {
     return "unavailable";
   }
   return "internal";
+}
+
+/**
+ * The URL a gRPC call's DPoP proof names, the Planes' gRPC profile of RFC 9449:
+ * `https://<host>:<port>/<service>/<method>`, on TLS whatever the endpoint's scheme says.
+ */
+export function grpcUrl(endpoint: URL, path: string): string {
+  return `https://${endpoint.host}${path}`;
 }

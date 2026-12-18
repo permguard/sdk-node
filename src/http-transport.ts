@@ -46,8 +46,9 @@ export class HttpTransport implements Transport {
     private readonly trust: ServerTrust,
     private readonly source: TokenSource | undefined,
   ) {
-    if ((endpoint.pathname !== "" && endpoint.pathname !== "/") || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
-      throw new TypeError("HTTP Permguard endpoint must not contain credentials, a path, query, or fragment");
+    // A path is where a gateway serves the data plane, its `public_url`: every call goes below it.
+    if (endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+      throw new TypeError("HTTP Permguard endpoint must not contain credentials, a query, or fragment");
     }
     this.base = endpoint;
     this.shared =
@@ -82,7 +83,7 @@ export class HttpTransport implements Transport {
     body: string | undefined,
     options: Required<Pick<CallOptions, "timeoutMs">> & CallOptions,
   ): Promise<unknown> {
-    const url = new URL(path, this.base);
+    const url = callUrl(this.base, path);
     const headers = body === undefined ? undefined : { "content-type": "application/json" };
     const init = { method, headers, body, timeoutMs: options.timeoutMs, signal: options.signal, peer: "the data plane" };
     const answer =
@@ -203,4 +204,12 @@ function refusal(status: number, value: unknown, raw: string): Refusal {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/**
+ * The URL of the call to the operation at `path` of `endpoint`, the one its DPoP proof's `htu`
+ * names: the endpoint, its path included and written without a trailing `/`, then `path`.
+ */
+export function callUrl(endpoint: URL, path: string): URL {
+  return new URL(`${endpoint.origin}${endpoint.pathname.replace(/\/+$/, "")}${path}`);
 }

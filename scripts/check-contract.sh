@@ -24,7 +24,7 @@ if ! grep -v '^option ' "$copy" | diff -u "$pinned" -; then
   echo "${copy} is not the pdp.proto of Permguard ${pin}: copy it again and regenerate" >&2
   exit 1
 fi
-for vectors in identifiers.json selectors.json; do
+for vectors in identifiers.json selectors.json dpop.json; do
   fetch "contracts/vectors/${vectors}"
   if ! diff -q "$pinned" "$root/tests/vectors/${vectors}" > /dev/null; then
     echo "tests/vectors/${vectors} is not the one of Permguard ${pin}: copy it again" >&2

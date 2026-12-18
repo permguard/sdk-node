@@ -171,7 +171,7 @@ export class TokenSource {
       form.set("client_id", attested!.identifier);
     }
     const proofKey = profile === "dpop" ? (attested?.proofKey ?? this.bound) : undefined;
-    const url = `${authority.url}${TOKEN_PATH}`;
+    const url = tokenUrl(authority.url);
     // One connection, showing the attestation when there is one: a nonce is retried on it.
     const agent = new https.Agent({
       keepAlive: true,
@@ -255,4 +255,9 @@ function headerOf(token: string): Record<string, unknown> | undefined {
 /** A token the client never sends: it is not the token asked. */
 function refused(message: string): Refusal {
   return new Refusal("authorization", "unauthenticated", message);
+}
+
+/** The Authority Plane's token endpoint at `base`, its address as the Platform Plane's document reads: the URL a token request's DPoP proof names. */
+export function tokenUrl(base: string): string {
+  return `${base}${TOKEN_PATH}`;
 }

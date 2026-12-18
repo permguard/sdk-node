@@ -113,11 +113,10 @@ export function authorityOf(document: unknown): AuthorityPlane {
     if (named.org !== platform.org || named.partition !== platform.partition) {
       throw new Error("it names an Authority Plane of another org or partition");
     }
-    const url = new URL(text(authority.url));
-    if (url.protocol !== "https:") throw new Error("the Authority Plane's url is not https://");
+    const url = authorityBase(text(authority.url));
     const issuer = text(authority.issuer);
     if (!issuer) throw new Error("the Authority Plane's issuer is missing");
-    return { identifier: named.toString(), url: url.toString().replace(/\/$/, ""), issuer };
+    return { identifier: named.toString(), url, issuer };
   } catch (error) {
     throw new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, `the Platform Plane's document does not read: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -125,4 +124,11 @@ export function authorityOf(document: unknown): AuthorityPlane {
 
 function usage(message: string): Refusal {
   return new Refusal("validation", Refusal.USAGE, message);
+}
+
+/** The Authority Plane's address as the Platform Plane's document gives it: `https://`, written without a trailing `/`. */
+export function authorityBase(given: string): string {
+  const url = new URL(given);
+  if (url.protocol !== "https:") throw new Error("the Authority Plane's url is not https://");
+  return url.toString().replace(/\/$/, "");
 }
