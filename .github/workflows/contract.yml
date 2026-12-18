@@ -33,6 +33,10 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
+      # The pinned commit's build generates its gRPC code with protoc, which the runner lacks.
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
       # A commit pinned before its release has no binaries to download: they are built from it.
       - name: The pinned commit, built when it is no release
         run: |
