@@ -53,10 +53,12 @@ export class Pki {
   /** The CA's certificate file, as `caFile` names it. */
   readonly caFile: string;
 
-  constructor() {
+  /** A CA of its own; `nameConstraints`, in OpenSSL's form (`permitted;DNS:localhost`), its critical name constraints when given. */
+  constructor(nameConstraints?: string) {
     this.openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
       "-keyout", this.path("ca.key"), "-out", this.path("ca.pem"), "-subj", "/CN=acme test CA",
-      "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign");
+      "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign",
+      ...(nameConstraints === undefined ? [] : ["-addext", `nameConstraints=critical,${nameConstraints}`]));
     this.ca = this.read("ca.pem");
     this.caFile = this.path("ca.pem");
   }

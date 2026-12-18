@@ -34,7 +34,7 @@ This SDK is how JavaScript and TypeScript code on Node.js asks: one client for t
 
 ## Install
 
-The SDK needs Node.js 20 or newer, and ships its TypeScript types.
+The SDK needs Node.js 22.15 or newer, and ships its TypeScript types.
 
 ```bash
 npm install @permguard/permguard
@@ -195,13 +195,18 @@ const response = await client.evaluate(request, {
 | `resource`          | the data plane's identifier, the destination of every token; required with a credential, never taken from the server     |
 | `credentials`       | the one credential the client signs in with, see Credentials                                                             |
 | `platformEndpoint`  | the Platform Plane's address; `PERMGUARD_PLATFORM_ENDPOINT` when not set                                                 |
-| `caFile`            | a PEM file of the authorities every server is checked against, read when the client is built; Node's own otherwise       |
+| `caFile`            | a PEM file of the authorities every server is checked against, read when the client is built; the system's otherwise     |
 | `expectIdentifier`  | the data plane's certificate must name `resource` as its one URI SAN, else `identity_mismatch` before anything is sent   |
 | `timeoutMs`         | the timeout of every call, five seconds by default                                                                       |
 | `grpcClientOptions` | the options of the gRPC client; the client never goes through a proxy                                                    |
 
 Every call also takes its own `timeoutMs` and an `AbortSignal`.
 `getConfiguration` reads the data plane's discovery document.
+
+Without `caFile` the client trusts the operating system's store, as Node.js reads it with `tls.getCACertificates("system")`, never the copy of Mozilla's store Node.js bundles: the store OpenSSL reads on Linux (`/etc/ssl/certs`, or `SSL_CERT_FILE` and `SSL_CERT_DIR`), the trusted root stores on Windows.
+On macOS Node.js reads only the certificates a user or an administrator marked trusted in the keychains, not the roots macOS ships, so a Plane served under a public authority needs that authority in `caFile` there; a store that holds no certificate is refused with `usage`.
+`caFile` refuses, with `usage` before any connection, a file holding a certificate that does not read or an authority whose name constraints state a URI subtree, permitted or excluded.
+TLS clients cannot verify a certificate under a URI subtree, so limit the CA with a DNS subtree instead, `nameConstraints=critical,permitted;DNS:<domain>`, as the server asks of an attestation CA.
 
 ## Credentials
 

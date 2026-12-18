@@ -35,7 +35,7 @@ covers what is distributed, and a test harness is not.
 | `@protobufjs/path` | 1.1.2 | BSD-3-Clause | https://github.com/dcodeIO/protobuf.js |
 | `@protobufjs/pool` | 1.1.0 | BSD-3-Clause | https://github.com/dcodeIO/protobuf.js |
 | `@protobufjs/utf8` | 1.1.2 | BSD-3-Clause | https://github.com/protobufjs/protobuf.js |
-| `@types/node` | 22.13.9 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| `@types/node` | 22.15.29 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | `ansi-regex` | 5.0.1 | MIT | https://github.com/chalk/ansi-regex |
 | `ansi-styles` | 4.3.0 | MIT | https://github.com/chalk/ansi-styles |
 | `cliui` | 8.0.1 | ISC | https://github.com/yargs/cliui |
@@ -51,7 +51,7 @@ covers what is distributed, and a test harness is not.
 | `require-directory` | 2.1.1 | MIT | https://github.com/troygoode/node-require-directory |
 | `string-width` | 4.2.3 | MIT | https://github.com/sindresorhus/string-width |
 | `strip-ansi` | 6.0.1 | MIT | https://github.com/chalk/strip-ansi |
-| `undici-types` | 6.20.0 | MIT | https://github.com/nodejs/undici |
+| `undici-types` | 6.21.0 | MIT | https://github.com/nodejs/undici |
 | `wrap-ansi` | 7.0.0 | MIT | https://github.com/chalk/wrap-ansi |
 | `y18n` | 5.0.8 | ISC | https://github.com/yargs/y18n |
 | `yargs` | 17.7.3 | MIT | https://github.com/yargs/yargs |

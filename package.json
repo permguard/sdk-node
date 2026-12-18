@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@protobuf-ts/plugin": "2.9.4",
-    "@types/node": "22.13.9",
+    "@types/node": "22.15.29",
     "ts-node": "10.9.2",
     "tsup": "8.4.0",
     "typescript": "5.8.2"
@@ -40,7 +40,7 @@
     "@protobuf-ts/runtime-rpc": "2.9.4"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.15"
   },
   "publishConfig": {
     "access": "public"

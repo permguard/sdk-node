@@ -6,10 +6,14 @@
 // Authority and data planes of `support.ts`, which check what they receive as the real ones do.
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { copyFileSync, chmodSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { inspect } from "node:util";
+import * as tls from "node:tls";
+import { inspect, promisify } from "node:util";
 import { Client, Credentials, type EvaluateRequest, Refusal } from "../src";
+import { systemAuthorities } from "../src/client";
 import { authorityOf } from "../src/platform";
 import {
   ACCESS_KEY,
@@ -239,6 +243,66 @@ test("a given token is a bearer on TLS listeners, and a token bound to a key is 
     assert.throws(() => new Client(plane.url, { credentials: Credentials.fromToken(payload({ aud: DATA_PLANE })), caFile: pki.caFile }), refusedAsUsage);
   } finally {
     client.close();
+    await plane.close();
+  }
+});
+
+test("a CA file whose authority constrains URI names is refused; one constrained to DNS names is trusted (D-1141)", async () => {
+  for (const constraints of ["permitted;URI:acme.com", "excluded;URI:evil.example"]) {
+    const constrained = new Pki(constraints);
+    assert.throws(() => new Client("https://localhost:7443", { caFile: constrained.caFile }), (error: unknown) => {
+      assert.ok(error instanceof Refusal, String(error));
+      assert.equal(error.code, Refusal.USAGE);
+      for (const says of [constrained.caFile, "constrains URI names", "DNS:<domain>"]) assert.ok(error.message.includes(says), error.message);
+      return true;
+    }, constraints);
+  }
+  // The listener's certificate names `localhost`, inside the DNS subtree, and the data plane's
+  // identifier as its URI SAN, which a DNS subtree leaves alone: proved with expectIdentifier.
+  const dns = new Pki("permitted;DNS:localhost");
+  const token = Credentials.fromToken(`${Buffer.from(JSON.stringify({ typ: "at+jwt" })).toString("base64url")}.${Buffer.from(JSON.stringify({ aud: DATA_PLANE })).toString("base64url")}.c2ln`);
+  for (const serve of [dataPlane, grpcDataPlane]) {
+    const plane = await serve(dns, "tls");
+    const client = new Client(plane.url, { resource: DATA_PLANE, credentials: token, caFile: dns.caFile, expectIdentifier: true });
+    try {
+      assert.equal((await client.evaluate(ask)).decision, true);
+    } finally {
+      client.close();
+      await plane.close();
+    }
+  }
+});
+
+test("without a CA file the client trusts the operating system's store, never Node's bundled copy (D-WP81Q-1)", async () => {
+  assert.equal(systemAuthorities(), tls.getCACertificates("system").join("\n"));
+  // A server under an authority the system does not hold is refused before anything is sent.
+  const plane = await dataPlane(pki, "tls");
+  const client = new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(`${Buffer.from(JSON.stringify({ typ: "at+jwt" })).toString("base64url")}.${Buffer.from(JSON.stringify({ aud: DATA_PLANE })).toString("base64url")}.c2ln`) });
+  try {
+    await assert.rejects(client.evaluate(ask), (error: unknown) => error instanceof Refusal);
+    assert.equal(plane.admitted.length, 0);
+  } finally {
+    client.close();
+    await plane.close();
+  }
+});
+
+test("without a CA file, an authority the operating system's store holds is trusted (SSL_CERT_FILE, the store OpenSSL reads)", {
+  skip: process.platform === "darwin" || process.platform === "win32" ? "the system store is the keychain or the certificate store here, which a test does not change" : false,
+}, async () => {
+  const plane = await dataPlane(pki, "tls");
+  const token = `${Buffer.from(JSON.stringify({ typ: "at+jwt" })).toString("base64url")}.${Buffer.from(JSON.stringify({ aud: DATA_PLANE })).toString("base64url")}.c2ln`;
+  // A process of its own: Node reads the system store once, from the paths the environment gives.
+  const script = `const { Client, Credentials } = require(${JSON.stringify(join(__dirname, "..", "src"))});
+    const client = new Client(${JSON.stringify(plane.url)}, { resource: ${JSON.stringify(DATA_PLANE)}, credentials: Credentials.fromToken(${JSON.stringify(token)}) });
+    client.evaluate(${JSON.stringify(ask)}).then((answer) => { console.log(String(answer.decision)); client.close(); }, (error) => { console.error(error); process.exit(1); });`;
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, ["--require", "ts-node/register", "-e", script], {
+      env: { ...process.env, SSL_CERT_FILE: pki.caFile },
+    });
+    assert.equal(stdout.trim(), "true");
+    assert.equal(plane.admitted.length, 1);
+  } finally {
     await plane.close();
   }
 });

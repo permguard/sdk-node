@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ClientOptions as GrpcClientOptions } from "@grpc/grpc-js";
+import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as tls from "node:tls";
 import { claimsOf, type Credentials, uriSans, usage } from "./credentials";
@@ -29,7 +30,9 @@ export interface ClientOptions {
   platformEndpoint?: string;
   /**
    * A PEM file of the authorities the data plane's, the Platform Plane's and the Authority Plane's
-   * certificates are checked against, read when the client is built; the system's when none.
+   * certificates are checked against, read when the client is built; the operating system's trusted
+   * store when none (`tls.getCACertificates("system")`), never Node's bundled copy. An authority
+   * that constrains URI names is refused, naming the DNS form to use.
    */
   caFile?: string;
   /**
@@ -69,7 +72,7 @@ export class Client {
     if (options.expectIdentifier && (resource === undefined || !secure)) {
       throw usage("`expectIdentifier` checks the certificate of an https:// or grpcs:// endpoint against `resource`");
     }
-    const ca = options.caFile === undefined ? undefined : caOf(options.caFile);
+    const ca = options.caFile !== undefined ? caOf(options.caFile) : secure ? systemAuthorities() : undefined;
     const trust: ServerTrust = { ca, mismatch: {} };
     if (options.expectIdentifier) trust.checkServerIdentity = expecting(resource!, trust.mismatch!);
     const source =
@@ -177,7 +180,10 @@ function checkGivenToken(token: string, resource: string): void {
   if (claims.aud !== resource) throw usage(`the token given is not for ${resource}: its \`aud\` names another destination`);
 }
 
-/** The PEM authorities of the CA file at `path`, read now. */
+/**
+ * The PEM authorities of the CA file at `path`, read now: every certificate it holds must read, and
+ * an authority that constrains URI names is refused, naming the DNS form to use.
+ */
 function caOf(path: string): string {
   let pem: string;
   try {
@@ -185,8 +191,117 @@ function caOf(path: string): string {
   } catch (error) {
     throw usage(`the CA file ${path} cannot be read: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (!pem.includes("-----BEGIN CERTIFICATE-----")) throw usage(`the CA file ${path} holds no PEM certificate`);
+  const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+  if (blocks.length === 0) throw usage(`the CA file ${path} holds no PEM certificate`);
+  for (const block of blocks) {
+    let certificate: X509Certificate;
+    try {
+      certificate = new X509Certificate(block);
+    } catch (error) {
+      throw usage(`the CA file ${path} holds a certificate that does not read: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    checkNoUriSubtree(path, certificate);
+  }
   return pem;
+}
+
+/**
+ * The operating system's trusted authorities, as Node reads them (`tls.getCACertificates("system")`,
+ * Node.js 22.15): what a client given no CA file trusts, as the Go, .NET, Python and Rust SDKs trust
+ * the platform's store, and never Node's bundled copy. A store that holds none is refused.
+ */
+export function systemAuthorities(): string {
+  const authorities = tls.getCACertificates("system");
+  if (authorities.length === 0) {
+    throw usage("the operating system's trusted store holds no certificate: name the authorities with `caFile`");
+  }
+  return authorities.join("\n");
+}
+
+/**
+ * Refuses an authority whose name constraints state a URI subtree, permitted or excluded
+ * (`req1-iam-community.md` Attestation, 1. Create the CA, as the server's own check): a TLS client
+ * refuses every certificate with a URI SAN under a URI subtree, so no Plane serving its attestation
+ * could be reached. Never stripped, never skipped.
+ */
+function checkNoUriSubtree(path: string, certificate: X509Certificate): void {
+  let names: boolean;
+  try {
+    names = constrainsUris(certificate.raw);
+  } catch {
+    throw usage(`the CA file ${path}: the name constraints of \`${oneLine(certificate.subject)}\` do not read`);
+  }
+  if (names) {
+    throw usage(
+      `the CA file ${path}: \`${oneLine(certificate.subject)}\` constrains URI names, which TLS clients cannot verify: ` +
+        "every certificate with a URI SAN under it is refused, so no Plane serving its attestation could be reached; " +
+        "limit the CA with a DNS subtree, `nameConstraints=critical,permitted;DNS:<domain>`",
+    );
+  }
+}
+
+function oneLine(name: string): string {
+  return name.split("\n").join(", ");
+}
+
+/** The DER of the name constraints extension's OID, 2.5.29.30. */
+const NAME_CONSTRAINTS = Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x1e]);
+
+/**
+ * Whether the certificate `der` states a `uniformResourceIdentifier` subtree in its name
+ * constraints (RFC 5280, section 4.2.1.10): Certificate ::= SEQUENCE { tbsCertificate SEQUENCE {
+ * …, extensions [3] SEQUENCE OF Extension }, … }, Extension ::= SEQUENCE { extnID, critical
+ * BOOLEAN OPTIONAL, extnValue OCTET STRING }, NameConstraints ::= SEQUENCE { permittedSubtrees [0]
+ * GeneralSubtrees OPTIONAL, excludedSubtrees [1] GeneralSubtrees OPTIONAL }, each GeneralSubtree a
+ * SEQUENCE whose base, a GeneralName, is a URI under tag [6]. Throws on DER that does not read.
+ */
+export function constrainsUris(der: Buffer): boolean {
+  const certificate = element(der, 0, der.length, 0x30);
+  const tbs = element(der, certificate.start, certificate.end, 0x30);
+  for (let at = tbs.start; at < tbs.end; ) {
+    const field = element(der, at, tbs.end);
+    at = field.end;
+    if (field.tag !== 0xa3) continue;
+    const extensions = element(der, field.start, field.end, 0x30);
+    for (let next = extensions.start; next < extensions.end; ) {
+      const extension = element(der, next, extensions.end, 0x30);
+      next = extension.end;
+      const id = element(der, extension.start, extension.end, 0x06);
+      if (!der.subarray(extension.start, id.end).equals(NAME_CONSTRAINTS)) continue;
+      let value = element(der, id.end, extension.end);
+      if (value.tag === 0x01) value = element(der, value.end, extension.end);
+      if (value.tag !== 0x04) throw new Error("the extension's value is no OCTET STRING");
+      const constraints = element(der, value.start, value.end, 0x30);
+      for (let list = constraints.start; list < constraints.end; ) {
+        const subtrees = element(der, list, constraints.end);
+        list = subtrees.end;
+        if (subtrees.tag !== 0xa0 && subtrees.tag !== 0xa1) throw new Error("a name constraint is a subtree list");
+        for (let one = subtrees.start; one < subtrees.end; ) {
+          const subtree = element(der, one, subtrees.end, 0x30);
+          one = subtree.end;
+          if ((element(der, subtree.start, subtree.end).tag & 0xdf) === 0x86) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** The DER element at `at`, before `end`: its tag, and where its content starts and ends. */
+function element(der: Buffer, at: number, end: number, expected?: number): { tag: number; start: number; end: number } {
+  if (at + 2 > end) throw new Error("truncated");
+  const tag = der[at];
+  if ((tag & 0x1f) === 0x1f || (expected !== undefined && tag !== expected)) throw new Error("unexpected tag");
+  let length = der[at + 1];
+  let start = at + 2;
+  if (length >= 0x80) {
+    const count = length & 0x7f;
+    if (count === 0 || count > 3 || start + count > end) throw new Error("length");
+    length = 0;
+    for (let index = 0; index < count; index++) length = length * 256 + der[start++];
+  }
+  if (length > end - start) throw new Error("truncated");
+  return { tag, start, end: start + length };
 }
 
 /** The Platform Plane's address of a credential that gets its tokens: the one given or `PERMGUARD_PLATFORM_ENDPOINT`. */
