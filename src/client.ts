@@ -30,9 +30,10 @@ export interface ClientOptions {
   platformEndpoint?: string;
   /**
    * A PEM file of the authorities the data plane's, the Platform Plane's and the Authority Plane's
-   * certificates are checked against, read when the client is built; the operating system's trusted
-   * store when none (`tls.getCACertificates("system")`), never Node's bundled copy. An authority
-   * that constrains URI names is refused, naming the DNS form to use.
+   * certificates are checked against, read when the client is built, and then the only trust; when
+   * none, Node's bundled roots and the operating system's trusted store together, as Node's own
+   * `--use-system-ca` trusts. An authority that constrains URI names is refused, naming the DNS
+   * form to use.
    */
   caFile?: string;
   /**
@@ -72,7 +73,7 @@ export class Client {
     if (options.expectIdentifier && (resource === undefined || !secure)) {
       throw usage("`expectIdentifier` checks the certificate of an https:// or grpcs:// endpoint against `resource`");
     }
-    const ca = options.caFile !== undefined ? caOf(options.caFile) : secure ? systemAuthorities() : undefined;
+    const ca = options.caFile !== undefined ? caOf(options.caFile) : secure ? defaultAuthorities() : undefined;
     const trust: ServerTrust = { ca, mismatch: {} };
     if (options.expectIdentifier) trust.checkServerIdentity = expecting(resource!, trust.mismatch!);
     const source =
@@ -206,14 +207,25 @@ function caOf(path: string): string {
 }
 
 /**
- * The operating system's trusted authorities, as Node reads them (`tls.getCACertificates("system")`,
- * Node.js 22.15): what a client given no CA file trusts, as the Go, .NET, Python and Rust SDKs trust
- * the platform's store, and never Node's bundled copy. A store that holds none is refused.
+ * What a client given no CA file trusts: Node's bundled roots and the operating system's trusted
+ * store (`tls.getCACertificates("bundled")` and `"system"`, Node.js 22.15), each certificate once,
+ * as Node's own `--use-system-ca` trusts. The system store carries the authorities an enterprise
+ * installs, as the Go, .NET, Python and Rust SDKs trust the platform's store; the bundled roots
+ * carry the public authorities where Node's system store does not, on macOS, whose own roots
+ * Node does not read. Both empty is refused.
  */
-export function systemAuthorities(): string {
-  const authorities = tls.getCACertificates("system");
+export function defaultAuthorities(): string {
+  const seen = new Set<string>();
+  const authorities: string[] = [];
+  for (const pem of [...tls.getCACertificates("bundled"), ...tls.getCACertificates("system")]) {
+    // The same certificate from both sources, by its DER, whatever its PEM's line breaks.
+    const der = pem.replace(/-----[^-]+-----|\s/g, "");
+    if (seen.has(der)) continue;
+    seen.add(der);
+    authorities.push(pem);
+  }
   if (authorities.length === 0) {
-    throw usage("the operating system's trusted store holds no certificate: name the authorities with `caFile`");
+    throw usage("Node holds no trusted authority, bundled or of the operating system: name the authorities with `caFile`");
   }
   return authorities.join("\n");
 }

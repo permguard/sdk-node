@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 [![licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](https://www.apache.org/licenses/LICENSE-2.0)
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/permguard/sdk-node/main/assets/readme/hero.png?v=3" alt="Permguard SDK for Node.js. Ask Permguard, from Node.js: the official Node.js client of the Permguard Policy Decision Point, Node.js 20 or newer, over HTTP or gRPC, Apache-2.0. Beside it, a TypeScript window creates a client for grpc://localhost:7443 and evaluates whether the User alice may read in the ledger main-ledger of the zone acme; the answer is permit." width="820">
+  <img src="https://raw.githubusercontent.com/permguard/sdk-node/main/assets/readme/hero.png?v=3" alt="Permguard SDK for Node.js. Ask Permguard, from Node.js: the official Node.js client of the Permguard Policy Decision Point, Node.js 22.15+, over HTTP or gRPC, Apache-2.0. Beside it, a TypeScript window creates a client for grpc://localhost:7443 and evaluates whether the User alice may read in the ledger main-ledger of the zone acme; the answer is permit." width="820">
 </p>
 
 <p align="center">
@@ -203,8 +203,9 @@ const response = await client.evaluate(request, {
 Every call also takes its own `timeoutMs` and an `AbortSignal`.
 `getConfiguration` reads the data plane's discovery document.
 
-Without `caFile` the client trusts the operating system's store, as Node.js reads it with `tls.getCACertificates("system")`, never the copy of Mozilla's store Node.js bundles: the store OpenSSL reads on Linux (`/etc/ssl/certs`, or `SSL_CERT_FILE` and `SSL_CERT_DIR`), the trusted root stores on Windows.
-On macOS Node.js reads only the certificates a user or an administrator marked trusted in the keychains, not the roots macOS ships, so a Plane served under a public authority needs that authority in `caFile` there; a store that holds no certificate is refused with `usage`.
+Without `caFile` the client trusts Node.js's bundled roots and the operating system's trusted store together, each certificate once, as Node.js's own `--use-system-ca` does (`tls.getCACertificates("bundled")` and `"system"`).
+The system's store carries the authorities an organisation installs: the store OpenSSL reads on Linux (`/etc/ssl/certs`, or `SSL_CERT_FILE` and `SSL_CERT_DIR`), the trusted root stores on Windows, and the certificates marked trusted in the keychains on macOS, where Node.js does not read the roots macOS ships and the bundled roots stand for them.
+With `caFile`, that file is the only trust; with neither list holding a certificate, the client is refused with `usage`.
 `caFile` refuses, with `usage` before any connection, a file holding a certificate that does not read or an authority whose name constraints state a URI subtree, permitted or excluded.
 TLS clients cannot verify a certificate under a URI subtree, so limit the CA with a DNS subtree instead, `nameConstraints=critical,permitted;DNS:<domain>`, as the server asks of an attestation CA.
 

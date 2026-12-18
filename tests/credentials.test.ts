@@ -13,7 +13,7 @@ import test from "node:test";
 import * as tls from "node:tls";
 import { inspect, promisify } from "node:util";
 import { Client, Credentials, type EvaluateRequest, Refusal } from "../src";
-import { systemAuthorities } from "../src/client";
+import { defaultAuthorities } from "../src/client";
 import { authorityOf } from "../src/platform";
 import {
   ACCESS_KEY,
@@ -273,9 +273,17 @@ test("a CA file whose authority constrains URI names is refused; one constrained
   }
 });
 
-test("without a CA file the client trusts the operating system's store, never Node's bundled copy (D-WP81Q-1)", async () => {
-  assert.equal(systemAuthorities(), tls.getCACertificates("system").join("\n"));
-  // A server under an authority the system does not hold is refused before anything is sent.
+test("without a CA file the client trusts Node's bundled roots and the operating system's store, each once (D-WP81S-3)", async () => {
+  const der = (pem: string) => pem.replace(/-----[^-]+-----|\s/g, "");
+  const trusted = defaultAuthorities().split(/(?<=-----END CERTIFICATE-----)\n/).map(der).filter((one) => one !== "");
+  const bundled = tls.getCACertificates("bundled").map(der);
+  const system = tls.getCACertificates("system").map(der);
+  assert.ok(bundled.length > 0, "Node bundles its roots");
+  for (const root of bundled) assert.ok(trusted.includes(root), "every bundled root is trusted");
+  for (const root of system) assert.ok(trusted.includes(root), "every root of the system's store is trusted");
+  assert.equal(trusted.length, new Set([...bundled, ...system]).size, "each certificate once, and nothing else");
+  // A server under an authority in neither store is refused before anything is sent.
+  assert.ok(!trusted.includes(der(pki.ca)));
   const plane = await dataPlane(pki, "tls");
   const client = new Client(plane.url, { resource: DATA_PLANE, credentials: Credentials.fromToken(`${Buffer.from(JSON.stringify({ typ: "at+jwt" })).toString("base64url")}.${Buffer.from(JSON.stringify({ aud: DATA_PLANE })).toString("base64url")}.c2ln`) });
   try {
