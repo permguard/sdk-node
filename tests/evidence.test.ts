@@ -13,6 +13,33 @@ import {
   responseFromProto,
 } from "../src/wire";
 
+test("an empty nonce, profile and request id are sent on both transports (BUG-0355)", () => {
+  // As the plane decodes the gRPC request: an empty value set is present, so it is refused over
+  // gRPC as over HTTP rather than taken for none and answered unsigned.
+  const request = {
+    zone: "z",
+    ledger: "l",
+    profile: "",
+    requestNonce: "",
+    evaluations: [{ requestId: "" }],
+  };
+  const wire = pb.EvaluateRequest.fromBinary(pb.EvaluateRequest.toBinary(requestToProto(request)));
+  assert.equal(wire.requestNonce, "");
+  assert.equal(wire.profile, "");
+  assert.equal(wire.evaluations[0].requestId, "");
+  const json = requestToJson(request);
+  assert.equal(json.request_nonce, "");
+  assert.equal(json.profile, "");
+  assert.equal((json.evaluations as Array<Record<string, unknown>>)[0].request_id, "");
+
+  const absent = pb.EvaluateRequest.fromBinary(
+    pb.EvaluateRequest.toBinary(requestToProto({ zone: "z", ledger: "l", evaluations: [{}] })),
+  );
+  assert.equal(absent.requestNonce, undefined);
+  assert.equal(absent.profile, undefined);
+  assert.equal(absent.evaluations[0].requestId, undefined);
+});
+
 test("the nonce, the attestation and the evidence travel on both transports (BUG-0274)", () => {
   const request = { zone: "z", ledger: "l", requestNonce: "bm9uY2Utb2Ytc2l4dGVlbg" };
   assert.equal(requestToProto(request).requestNonce, "bm9uY2Utb2Ytc2l4dGVlbg");

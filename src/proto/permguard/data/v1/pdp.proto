@@ -87,7 +87,9 @@ message Evaluation {
   Entity resource = 2;
   Action action = 3;
   google.protobuf.Struct context = 4;
-  string request_id = 6;
+  // Present means present: an empty one is refused as over HTTP, and an absent one names no
+  // evaluation (BUG-0217). `optional` keeps the two apart on the wire.
+  optional string request_id = 6;
   // Present — even with no entries — this replaces the request's defaults
   // whole, exactly as `subject` and `context` do. Never merged key by key.
   // Absent, the evaluation inherits them.
@@ -114,8 +116,10 @@ message EvaluateRequest {
   // can debug.
   string zone = 1;
   string ledger = 2;
-  // Which of the ledger's profiles. `default` when empty.
-  string profile = 3;
+  // Which of the ledger's profiles. `default` when absent. A stated profile
+  // names one, even when empty: an empty one is refused `profile_unknown`,
+  // naming the ledger's profiles, as over HTTP (BUG-0012).
+  optional string profile = 3;
 
   // The defaults every evaluation inherits.
   Entity subject = 4;
@@ -140,9 +144,15 @@ message EvaluateRequest {
   // flattening it into one shape that is wrong in one of the two places.
   map<string, PartitionInput> partition_inputs = 13;
   // Asks for a signed response: base64url without padding, 16 to 64 bytes.
-  // Empty asks for none. A plane that cannot sign refuses rather than answer
+  // Absent asks for none; present and empty is refused, as over REST
+  // (DEC-0019, BUG-0209). A plane that cannot sign refuses rather than answer
   // unsigned.
-  string request_nonce = 14;
+  optional string request_nonce = 14;
+  // The tenant the zone belongs to: `administration`, `application` or a UUID
+  // in lower case; `application` when empty. The zone and the ledger are
+  // looked for among that tenant's alone: one of another tenant is, to this
+  // request, one the plane does not serve.
+  string tenant = 15;
 }
 
 // The two audiences of one reason.
@@ -280,38 +290,6 @@ service TemporalPolicyDecisionPoint {
   // publishes at `/.well-known/permguard-pdp-temporal-v1alpha1-configuration`.
   rpc GetTemporalConfiguration(GetTemporalConfigurationRequest)
       returns (GetTemporalConfigurationResponse);
-  // This plane's own journal watermarks and signer history for one ledger —
-  // which key signed which stretch, public keys included. The same document
-  // the HTTP binding serves at `/temporal/v1alpha1/zones/{zone}/ledgers/{ledger}/signers`.
-  rpc GetSigners(GetTemporalSignersRequest) returns (GetTemporalSignersResponse);
-}
-
-message GetTemporalSignersRequest {
-  string zone = 1;
-  string ledger = 2;
-  // Inclusive offset range; leave both zero for the whole history.
-  uint64 from_seq = 3;
-  uint64 until_seq = 4;
-}
-
-// One stretch of the journal and the key that signed it.
-message TemporalSignerSpan {
-  uint64 from_seq = 1;
-  string kid = 2;
-  // The public key itself, as this plane publishes it: a JWK, as JSON.
-  bytes jwk = 3;
-}
-
-message GetTemporalSignersResponse {
-  // The producer identity this plane writes its streams under.
-  string producer_class = 1;
-  string producer = 2;
-  string instance = 3;
-  // This plane's own watermarks: durable, then signed, then acknowledged.
-  uint64 durable_through = 4;
-  uint64 signed_through = 5;
-  uint64 acked_through = 6;
-  repeated TemporalSignerSpan spans = 7;
 }
 
 // Which policy store an occurrence belongs to.
@@ -325,6 +303,11 @@ message EventStore {
   // Which of the ledger's profiles. `default` when empty, and it must be a
   // profile of this interface's type.
   string profile = 3;
+  // The tenant the zone belongs to: `administration`, `application` or a UUID
+  // in lower case; `application` when empty. The zone and the ledger are
+  // looked for among that tenant's alone: one of another tenant is, to this
+  // submission, one the plane does not serve.
+  string tenant = 4;
 }
 
 // The typed occurrence: which registered contract it is, and its payload.

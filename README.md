@@ -83,6 +83,7 @@ A ledger whose manifest declares other profiles is asked with the profile's name
 
 | Field             | What it says                                                            |
 | ----------------- | ----------------------------------------------------------------------- |
+| `tenant`          | the tenant the zone belongs to; `application` when left out             |
 | `zone`, `ledger`  | the ledger whose policies decide, in its zone                           |
 | `profile`         | the profile of the ledger's manifest that selects the partitions to run |
 | `subject`         | who asks: a type and an id, with optional properties                    |
@@ -97,11 +98,14 @@ A ledger whose manifest declares other profiles is asked with the profile's name
 
 A deny is not an error: it is a successful response with `decision === false`.
 Validation, authorization, availability and server failures reject with `Refusal`, with their stable `errorClass` and `code`.
-A data plane that does not answer in time rejects with class `unavailable` and code `timeout`, one that cannot be reached with class `unavailable` and code `unreachable`, the same on HTTP and gRPC.
+A data plane that does not answer in time rejects with class `unavailable` and code `timeout`, one that cannot be reached with class `unavailable` and code `connect_failed`, the same on HTTP and gRPC and in every Permguard SDK.
+A client configured wrongly, a credential missing, unreadable or given twice, rejects with class `validation` and code `usage`.
+Cannot be reached means it never answered: a refused, reset or closed connection, a name that does not resolve, or a TLS handshake that fails.
 A `context` or properties that are not a JSON object reject before the call with class `validation` and code `payload_malformed`.
 
 Each decision's `context.evidence` says how the plane recorded it: its `mode`, its `status` and, once recorded, its `recordId` and `position`.
-A request that sets `requestNonce` (base64url without padding, 16 to 64 bytes) asks for a signed response, and the answer carries the plane's `attestation`: the plane signs only for an authenticated caller, and refuses with `unauthenticated` rather than answer unsigned.
+A request that sets `requestNonce` (base64url without padding, 16 to 64 bytes) asks for a signed response, and the answer carries the plane's `attestation`: the plane signs only for a caller with a credential, and refuses with `unauthenticated` rather than answer unsigned.
+A set nonce is sent as it is on both transports, even an empty one, which the plane refuses rather than take for none; so are an empty `profile` and an empty evaluation `requestId`.
 
 ## Partition inputs
 
@@ -168,10 +172,15 @@ An explicit empty object replaces them with no inputs, and the SDK keeps that di
 | `grpc://`  | `permguard.data.v1.PolicyDecisionPoint`        |
 | `grpcs://` | `permguard.data.v1.PolicyDecisionPoint` on TLS |
 
+An `http://` or `https://` endpoint may also name a path, where a gateway serves the data plane: `https://gateway.acme.example/billing` sends every call below `/billing`, and its DPoP proofs name that URL; a `grpc://` or `grpcs://` endpoint names none.
+
 ```typescript
-const client = new Client("https://pdp.example.com", {
+import { Client, Credentials } from "@permguard/permguard";
+
+const client = new Client("grpcs://dp-01.billing.acme.internal:7443", {
+  resource: "permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01",
+  credentials: Credentials.fromEnv(),
   timeoutMs: 5_000,
-  headers: { authorization: `Bearer ${token}` },
 });
 
 const configuration = await client.getConfiguration();
@@ -181,38 +190,105 @@ const response = await client.evaluate(request, {
 });
 ```
 
-| Option              | Sets                                       |
-| ------------------- | ------------------------------------------ |
-| `timeoutMs`         | the timeout of every call                  |
-| `headers`           | static headers, also sent as gRPC metadata |
-| `tls`               | the TLS options for `https://`             |
-| `grpcCredentials`   | the `ChannelCredentials` for `grpcs://`    |
-| `grpcClientOptions` | the options of the gRPC client             |
+| Option              | Sets                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `resource`          | the data plane's identifier, the destination of every token; required with a credential, never taken from the server     |
+| `credentials`       | the one credential the client signs in with, see Credentials                                                             |
+| `platformEndpoint`  | the Platform Plane's address; `PERMGUARD_PLATFORM_ENDPOINT` when not set                                                 |
+| `caFile`            | a PEM file of the authorities every server is checked against, read when the client is built; Node's own otherwise       |
+| `expectIdentifier`  | the data plane's certificate must name `resource` as its one URI SAN, else `identity_mismatch` before anything is sent   |
+| `timeoutMs`         | the timeout of every call, five seconds by default                                                                       |
+| `grpcClientOptions` | the options of the gRPC client; the client never goes through a proxy                                                    |
 
 Every call also takes its own `timeoutMs` and an `AbortSignal`.
 `getConfiguration` reads the data plane's discovery document.
 
 ## Credentials
 
-In production a data plane admits a call only with an access token of its cluster's Authority Plane, issued to a service account whose scopes include `decision.evaluate` on that data plane.
-Obtain one with the account's access key and secret key, then send it on every call as `authorization: Bearer <token>`, with the header option above.
+A data plane admits a call only with an access token of the Authority Plane, for that very data plane.
+The SDK gets the token itself: it reads a credential from files, asks the token for the `resource` you name, holds it, and asks a new one when a third of its lifetime is left.
+It never takes the destination from what a server says, and it never sends a token anywhere but to the data plane it was asked for.
 
-```sh
-curl -s -u "$PERMGUARD_ACCESS_KEY:$PERMGUARD_SECRET_KEY" \
-  -d grant_type=client_credentials \
-  https://permguard.example:8443/authority/v1/token | jq -r .access_token
+| Credential  | Environment                                                             | In code                                     |
+| ----------- | ----------------------------------------------------------------------- | ------------------------------------------- |
+| Access key  | `PERMGUARD_SECRET_KEY_FILE`: the key file `authority keys create` wrote | `Credentials.fromSecretKeyFile(path)`       |
+| Certificate | `PERMGUARD_TLS_CERT_FILE`, `PERMGUARD_TLS_KEY_FILE`                     | `Credentials.fromFiles({ cert, key })`      |
+| SPIFFE      | `SPIFFE_ENDPOINT_SOCKET`: the Workload API                              | `Credentials.fromSpiffe({ socket, id })`    |
+| Token       | none: a token given by the caller, never renewed                        | `Credentials.fromToken(token)`              |
+
+`Credentials.fromEnv()` takes the one credential the environment names; none, or more than one, is refused with code `usage`.
+These are the only variables the SDK reads, the same in every Permguard SDK: a SPIFFE ID is named in code, `Credentials.fromSpiffe({ socket, id })`, when the socket gives more than one SVID.
+A secret key file or a private key is read only as the Permguard CLI reads its secret key file: the reader's own file, named, not linked to, that nobody else may read (`chmod 600`), or a file root owns that its group may only read (`chmod 440`), as an orchestrator mounts a secret; any other is refused, and the refusal says which `chmod` to run.
+On Windows the owner-only rule is the file's access list: the Java and .NET SDKs refuse a file whose access list lets anybody but its owner, SYSTEM and the Administrators read it; the Go, Node, Python and Rust SDKs, whose standard libraries read no access list, do not check it there, and the deployment keeps the file its owner's.
+A given token is an access key's bearer for one data plane: it must be an access token (`typ` `at+jwt`) without `cnf`, whose `aud` is the `resource`, which is required with it; any other is refused before anything is sent.
+Every credential but a given token also needs the Platform Plane's address, `PERMGUARD_PLATFORM_ENDPOINT`, or the client's `platformEndpoint`: the SDK reads there the Authority Plane's address and the issuer its tokens carry, once at start and again every five minutes.
+The access key file is the one `permguard authority keys create` writes.
+The certificate and its key are read again whenever they change, and so is an SVID at half its validity.
+
+```bash
+PERMGUARD_PLATFORM_ENDPOINT=https://platform.acme.com:11443
+PERMGUARD_TLS_CERT_FILE=/etc/orders/permguard/orders.pem
+PERMGUARD_TLS_KEY_FILE=/etc/orders/permguard/orders.key
 ```
 
-A token lasts an hour unless asked shorter: obtain another before it expires.
-The development configurations Permguard ships grant `decision.evaluate` to everybody, so the quick start needs no token.
-See the [Authority Plane](https://docs.permguard.com/how-it-works/authority-plane) for service accounts, their scopes and keys.
+A certificate, or an SVID, is the attestation of a workload: its one URI SAN is its identifier, such as `permguard://acme.com/global/eu-west-1/application/orders`.
+The SDK always offers it on the wire, and asks the token of the listener's profile, which the TLS handshake tells:
+
+| Credential                | Listener in TLS                                              | Listener in mutual TLS                                    |
+| ------------------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
+| Certificate or SVID       | `Authorization: DPoP`, a token bound to the key, and a proof | `Authorization: Bearer`, a token bound to the certificate |
+| Access key or given token | `Authorization: Bearer`                                      | refused, code `tls_client_certificate_required`           |
+
+A DPoP proof is signed with the certificate's own key, EC P-256 or P-384, Ed25519 or RSA, and carries the nonce its connection's replica gave: refused `use_dpop_nonce`, the call is signed again with the new nonce and sent once more on the same connection, and a second refusal is the answer.
+Its proofs follow Permguard's DPoP vectors, in [tests/vectors](tests/vectors): an EC P-256 or P-384 key signs `ES256` or `ES384`, an Ed25519 key `EdDSA`, an RSA key `PS256`.
+When an Authority Plane binds every token, as under `regulated`, an access key's token is bound to a key the SDK generates and keeps in memory for the client's life.
+A rotated certificate gets its own token and its own connections, so a certificate, its token and the connection that shows them rotate together.
+A token the Authority Plane issues for another destination, by another issuer or bound to another key than the one asked is never sent: the call is refused with code `unauthenticated`.
+
+A credential travels only over TLS: a client with one is refused on `http://` and `grpc://`.
+The development configurations Permguard ships grant `decision.evaluate` to everybody, so the quick start needs no credential.
+See the [Authority Plane](https://docs.permguard.com/how-it-works/authority-plane) for service accounts, certificates and rights.
+
+### Proving which data plane answered
+
+The SDK trusts the server by its DNS name, as any HTTPS client.
+Where a decision must be proved to come from that data plane, `expectIdentifier: true` also checks that the server's certificate names `resource` as its URI SAN, on every connection, HTTP and gRPC: any other server is refused in the handshake, class `conflict`, code `identity_mismatch`, before a token is asked or a request sent.
+The client connects to every Plane itself and reads no proxy from the environment (`HTTPS_PROXY`, `HTTP_PROXY`, `grpc_proxy`): a connection is what its listener's profile, its attestation and its DPoP nonce belong to.
+
+## Identifiers, references and selectors
+
+Permguard names every workload by an identifier, and a Control or Data Plane resource sits under the resource profile `profile/native`, the only one.
+The SDK reads and writes them in their one canonical form, and refuses any other spelling, never normalising it: `invalid_argument`, or `invalid_selector` for a selector.
+
+```typescript
+import { Identifier, Reference, Resource, Selector } from "@permguard/permguard";
+
+const dataPlane = Identifier.parse("permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01");
+const zone = Reference.of({ identifier: dataPlane, tenant: "application", zone: "invoices" });
+// permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01/tenants/application/profile/native/zones/invoices
+const resource = Resource.of({ plane: "data", tenant: "application", zone: "0198f2aa-0000-7000-8000-000000000010" });
+Selector.parse("plane/data/tenant/application/profile/native/*").covers(resource); // true
+Selector.parse("plane/data/tenant/application/zone/0198f2aa-0000-7000-8000-000000000010/*"); // refused: no profile
+```
+
+| Type         | What it is                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| `Identifier` | `permguard://{org}/{partition}/{region}/{kind}[/{name}]`, a principal or a tenant's application   |
+| `Prefix`     | whole segments of identifiers, ending with `/`, with `covers`                                     |
+| `Reference`  | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger              |
+| `Resource`   | what a call names: `host`, or `plane/<plane>[/tenant/<t>[/profile/native/zone/<z>[/ledger/<l>]]]` |
+| `Selector`   | what a scope reaches, segment by segment, with `covers`                                           |
+
+They are tested against the shared vectors of Permguard's contracts, as Permguard's own parser and every other SDK are.
 
 ## Compatibility
 
 This major version implements `permguard.api.pdp.native.v1`.
 Compatibility is tied to that versioned interface, not to a server minor version.
 
-The contract this release carries is the `pdp.proto` of Permguard `v0.1.33`, the tag [PERMGUARD_CONTRACT](PERMGUARD_CONTRACT) names: CI fails when the copy in `src/proto` differs from it, and runs the tests against a data plane of that release over HTTP and gRPC.
+The contract this release carries is the one of the Permguard [PERMGUARD_CONTRACT](PERMGUARD_CONTRACT) names, a release tag or, until the iteration's release, a commit: its `pdp.proto`, in `src/proto`, its shared vectors of identifiers, selectors and DPoP proofs, in `tests/vectors`, and its registry of stable codes, in `tests/contracts`.
+CI fails when a copy differs from it, and runs the end-to-end tests against that Permguard's data plane, over HTTP on TLS and gRPC on mutual TLS, with a certificate and with an access key.
+An answer that does not read as the contract's, the data plane's, the Platform Plane's document or the Authority Plane's token answer, is refused `malformed_response`, class `unavailable`.
 It covers the decision interface: a request may ask for a signed response with `requestNonce`, and the answer carries the plane's `attestation` and each decision's `context.evidence`; the discovery document carries the version, lifecycle, limits and response signing.
 The temporal interface, `permguard.api.pdp.temporal.v1alpha1`, is not covered by this SDK.
 
@@ -226,8 +302,10 @@ npm test
 npm pack --dry-run
 ```
 
-`src/proto/permguard/data/v1/pdp.proto` is the canonical contract of the Permguard release `PERMGUARD_CONTRACT` names; `bash scripts/check-contract.sh src/proto/permguard/data/v1/pdp.proto` checks it, and the bindings are regenerated whenever it changes.
-`bash scripts/e2e-server.sh` starts that release with a ledger the end-to-end tests ask (`E2E_HTTP=http://127.0.0.1:7443 E2E_GRPC=grpc://127.0.0.1:7443 npm run test:e2e`); `E2E_PORT_OFFSET` moves its ports when another server holds them.
+`src/proto/permguard/data/v1/pdp.proto` and `tests/vectors` are the contract of the Permguard `PERMGUARD_CONTRACT` names; `bash scripts/check-contract.sh src/proto/permguard/data/v1/pdp.proto` checks them, and the bindings are regenerated whenever the proto changes.
+`bash scripts/e2e-server.sh` starts that Permguard with a ledger, a certificate and an access key the end-to-end tests use, and prints the directory it works in: `E2E_DIR=<directory> npm run test:e2e` runs them.
+It downloads a release; for a commit, name the directory of `permguard-all-in-one` and `permguard` built from it with `E2E_BIN_DIR`, and its `crates/permguard-all-in-one/config.local.yml` with `E2E_CONFIG`.
+`E2E_PORT_OFFSET` moves every port when another server holds the usual ones, and `scripts/e2e-server.sh stop <directory>` stops the server.
 
 ## License
 

@@ -29,6 +29,7 @@ type WireObject = Record<string, unknown>;
 export function requestToJson(request: EvaluateRequest): WireObject {
   validateRequest(request);
   const result: WireObject = { zone: request.zone, ledger: request.ledger };
+  put(result, "tenant", request.tenant);
   put(result, "profile", request.profile);
   put(result, "subject", entityToJson(request.subject));
   put(result, "resource", entityToJson(request.resource));
@@ -96,9 +97,12 @@ export function configurationFromJson(value: unknown): Configuration {
 export function requestToProto(request: EvaluateRequest): pb.EvaluateRequest {
   validateRequest(request);
   return pb.EvaluateRequest.create({
+    tenant: request.tenant ?? "",
     zone: request.zone,
     ledger: request.ledger,
-    profile: request.profile ?? "",
+    // A set profile or nonce is sent even when empty, as over HTTP: the plane refuses an empty
+    // one rather than take it for none (BUG-0355).
+    profile: request.profile,
     subject: entityToProto(request.subject),
     resource: entityToProto(request.resource),
     action: actionToProto(request.action),
@@ -110,7 +114,7 @@ export function requestToProto(request: EvaluateRequest): pb.EvaluateRequest {
     ),
     requestId: request.requestId ?? "",
     partitionInputs: inputsToProto(request.partitionInputs),
-    requestNonce: request.requestNonce ?? "",
+    requestNonce: request.requestNonce,
   });
 }
 
@@ -247,7 +251,7 @@ function evaluationToProto(value: Evaluation): pb.Evaluation {
       value.partitionInputs === undefined
         ? undefined
         : pb.PartitionInputs.create({ inputs: inputsToProto(value.partitionInputs) }),
-    requestId: value.requestId ?? "",
+    requestId: value.requestId,
   });
 }
 

@@ -135,9 +135,12 @@ export interface Evaluation {
      */
     context?: Struct;
     /**
-     * @generated from protobuf field: string request_id = 6;
+     * Present means present: an empty one is refused as over HTTP, and an absent one names no
+     * evaluation (BUG-0217). `optional` keeps the two apart on the wire.
+     *
+     * @generated from protobuf field: optional string request_id = 6;
      */
-    requestId: string;
+    requestId?: string;
     /**
      * Present — even with no entries — this replaces the request's defaults
      * whole, exactly as `subject` and `context` do. Never merged key by key.
@@ -164,11 +167,13 @@ export interface EvaluateRequest {
      */
     ledger: string;
     /**
-     * Which of the ledger's profiles. `default` when empty.
+     * Which of the ledger's profiles. `default` when absent. A stated profile
+     * names one, even when empty: an empty one is refused `profile_unknown`,
+     * naming the ledger's profiles, as over HTTP (BUG-0012).
      *
-     * @generated from protobuf field: string profile = 3;
+     * @generated from protobuf field: optional string profile = 3;
      */
-    profile: string;
+    profile?: string;
     /**
      * The defaults every evaluation inherits.
      *
@@ -223,12 +228,22 @@ export interface EvaluateRequest {
     };
     /**
      * Asks for a signed response: base64url without padding, 16 to 64 bytes.
-     * Empty asks for none. A plane that cannot sign refuses rather than answer
+     * Absent asks for none; present and empty is refused, as over REST
+     * (DEC-0019, BUG-0209). A plane that cannot sign refuses rather than answer
      * unsigned.
      *
-     * @generated from protobuf field: string request_nonce = 14;
+     * @generated from protobuf field: optional string request_nonce = 14;
      */
-    requestNonce: string;
+    requestNonce?: string;
+    /**
+     * The tenant the zone belongs to: `administration`, `application` or a UUID
+     * in lower case; `application` when empty. The zone and the ledger are
+     * looked for among that tenant's alone: one of another tenant is, to this
+     * request, one the plane does not serve.
+     *
+     * @generated from protobuf field: string tenant = 15;
+     */
+    tenant: string;
 }
 /**
  * The two audiences of one reason.
@@ -545,87 +560,6 @@ export interface ResponseSigning {
     clockSkewSeconds: number;
 }
 /**
- * @generated from protobuf message permguard.data.v1.GetTemporalSignersRequest
- */
-export interface GetTemporalSignersRequest {
-    /**
-     * @generated from protobuf field: string zone = 1;
-     */
-    zone: string;
-    /**
-     * @generated from protobuf field: string ledger = 2;
-     */
-    ledger: string;
-    /**
-     * Inclusive offset range; leave both zero for the whole history.
-     *
-     * @generated from protobuf field: uint64 from_seq = 3;
-     */
-    fromSeq: bigint;
-    /**
-     * @generated from protobuf field: uint64 until_seq = 4;
-     */
-    untilSeq: bigint;
-}
-/**
- * One stretch of the journal and the key that signed it.
- *
- * @generated from protobuf message permguard.data.v1.TemporalSignerSpan
- */
-export interface TemporalSignerSpan {
-    /**
-     * @generated from protobuf field: uint64 from_seq = 1;
-     */
-    fromSeq: bigint;
-    /**
-     * @generated from protobuf field: string kid = 2;
-     */
-    kid: string;
-    /**
-     * The public key itself, as this plane publishes it: a JWK, as JSON.
-     *
-     * @generated from protobuf field: bytes jwk = 3;
-     */
-    jwk: Uint8Array;
-}
-/**
- * @generated from protobuf message permguard.data.v1.GetTemporalSignersResponse
- */
-export interface GetTemporalSignersResponse {
-    /**
-     * The producer identity this plane writes its streams under.
-     *
-     * @generated from protobuf field: string producer_class = 1;
-     */
-    producerClass: string;
-    /**
-     * @generated from protobuf field: string producer = 2;
-     */
-    producer: string;
-    /**
-     * @generated from protobuf field: string instance = 3;
-     */
-    instance: string;
-    /**
-     * This plane's own watermarks: durable, then signed, then acknowledged.
-     *
-     * @generated from protobuf field: uint64 durable_through = 4;
-     */
-    durableThrough: bigint;
-    /**
-     * @generated from protobuf field: uint64 signed_through = 5;
-     */
-    signedThrough: bigint;
-    /**
-     * @generated from protobuf field: uint64 acked_through = 6;
-     */
-    ackedThrough: bigint;
-    /**
-     * @generated from protobuf field: repeated permguard.data.v1.TemporalSignerSpan spans = 7;
-     */
-    spans: TemporalSignerSpan[];
-}
-/**
  * Which policy store an occurrence belongs to.
  *
  * In the payload, never the URL — the same rule the stateless interface
@@ -650,6 +584,15 @@ export interface EventStore {
      * @generated from protobuf field: string profile = 3;
      */
     profile: string;
+    /**
+     * The tenant the zone belongs to: `administration`, `application` or a UUID
+     * in lower case; `application` when empty. The zone and the ledger are
+     * looked for among that tenant's alone: one of another tenant is, to this
+     * submission, one the plane does not serve.
+     *
+     * @generated from protobuf field: string tenant = 4;
+     */
+    tenant: string;
 }
 /**
  * The typed occurrence: which registered contract it is, and its payload.
@@ -1294,13 +1237,12 @@ class Evaluation$Type extends MessageType<Evaluation> {
             { no: 2, name: "resource", kind: "message", T: () => Entity },
             { no: 3, name: "action", kind: "message", T: () => Action },
             { no: 4, name: "context", kind: "message", T: () => Struct },
-            { no: 6, name: "request_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 6, name: "request_id", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 8, name: "partition_inputs", kind: "message", T: () => PartitionInputs }
         ]);
     }
     create(value?: PartialMessage<Evaluation>): Evaluation {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.requestId = "";
         if (value !== undefined)
             reflectionMergePartial<Evaluation>(this, message, value);
         return message;
@@ -1322,7 +1264,7 @@ class Evaluation$Type extends MessageType<Evaluation> {
                 case /* google.protobuf.Struct context */ 4:
                     message.context = Struct.internalBinaryRead(reader, reader.uint32(), options, message.context);
                     break;
-                case /* string request_id */ 6:
+                case /* optional string request_id */ 6:
                     message.requestId = reader.string();
                     break;
                 case /* permguard.data.v1.PartitionInputs partition_inputs */ 8:
@@ -1352,8 +1294,8 @@ class Evaluation$Type extends MessageType<Evaluation> {
         /* google.protobuf.Struct context = 4; */
         if (message.context)
             Struct.internalBinaryWrite(message.context, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
-        /* string request_id = 6; */
-        if (message.requestId !== "")
+        /* optional string request_id = 6; */
+        if (message.requestId !== undefined)
             writer.tag(6, WireType.LengthDelimited).string(message.requestId);
         /* permguard.data.v1.PartitionInputs partition_inputs = 8; */
         if (message.partitionInputs)
@@ -1374,7 +1316,7 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
         super("permguard.data.v1.EvaluateRequest", [
             { no: 1, name: "zone", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 2, name: "ledger", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "profile", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "profile", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 4, name: "subject", kind: "message", T: () => Entity },
             { no: 5, name: "resource", kind: "message", T: () => Entity },
             { no: 6, name: "action", kind: "message", T: () => Action },
@@ -1384,19 +1326,19 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
             { no: 11, name: "evaluations_semantic", kind: "enum", T: () => ["permguard.data.v1.EvaluationsSemantic", EvaluationsSemantic, "EVALUATIONS_SEMANTIC_"] },
             { no: 12, name: "request_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 13, name: "partition_inputs", kind: "map", K: 9 /*ScalarType.STRING*/, V: { kind: "message", T: () => PartitionInput } },
-            { no: 14, name: "request_nonce", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 14, name: "request_nonce", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
+            { no: 15, name: "tenant", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<EvaluateRequest>): EvaluateRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.zone = "";
         message.ledger = "";
-        message.profile = "";
         message.evaluations = [];
         message.evaluationsSemantic = 0;
         message.requestId = "";
         message.partitionInputs = {};
-        message.requestNonce = "";
+        message.tenant = "";
         if (value !== undefined)
             reflectionMergePartial<EvaluateRequest>(this, message, value);
         return message;
@@ -1412,7 +1354,7 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
                 case /* string ledger */ 2:
                     message.ledger = reader.string();
                     break;
-                case /* string profile */ 3:
+                case /* optional string profile */ 3:
                     message.profile = reader.string();
                     break;
                 case /* permguard.data.v1.Entity subject */ 4:
@@ -1442,8 +1384,11 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
                 case /* map<string, permguard.data.v1.PartitionInput> partition_inputs */ 13:
                     this.binaryReadMap13(message.partitionInputs, reader, options);
                     break;
-                case /* string request_nonce */ 14:
+                case /* optional string request_nonce */ 14:
                     message.requestNonce = reader.string();
+                    break;
+                case /* string tenant */ 15:
+                    message.tenant = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1479,8 +1424,8 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
         /* string ledger = 2; */
         if (message.ledger !== "")
             writer.tag(2, WireType.LengthDelimited).string(message.ledger);
-        /* string profile = 3; */
-        if (message.profile !== "")
+        /* optional string profile = 3; */
+        if (message.profile !== undefined)
             writer.tag(3, WireType.LengthDelimited).string(message.profile);
         /* permguard.data.v1.Entity subject = 4; */
         if (message.subject)
@@ -1513,9 +1458,12 @@ class EvaluateRequest$Type extends MessageType<EvaluateRequest> {
             PartitionInput.internalBinaryWrite(message.partitionInputs[k], writer, options);
             writer.join().join();
         }
-        /* string request_nonce = 14; */
-        if (message.requestNonce !== "")
+        /* optional string request_nonce = 14; */
+        if (message.requestNonce !== undefined)
             writer.tag(14, WireType.LengthDelimited).string(message.requestNonce);
+        /* string tenant = 15; */
+        if (message.tenant !== "")
+            writer.tag(15, WireType.LengthDelimited).string(message.tenant);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -2361,241 +2309,13 @@ class ResponseSigning$Type extends MessageType<ResponseSigning> {
  */
 export const ResponseSigning = new ResponseSigning$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class GetTemporalSignersRequest$Type extends MessageType<GetTemporalSignersRequest> {
-    constructor() {
-        super("permguard.data.v1.GetTemporalSignersRequest", [
-            { no: 1, name: "zone", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "ledger", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "from_seq", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 4, name: "until_seq", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ }
-        ]);
-    }
-    create(value?: PartialMessage<GetTemporalSignersRequest>): GetTemporalSignersRequest {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.zone = "";
-        message.ledger = "";
-        message.fromSeq = 0n;
-        message.untilSeq = 0n;
-        if (value !== undefined)
-            reflectionMergePartial<GetTemporalSignersRequest>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: GetTemporalSignersRequest): GetTemporalSignersRequest {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string zone */ 1:
-                    message.zone = reader.string();
-                    break;
-                case /* string ledger */ 2:
-                    message.ledger = reader.string();
-                    break;
-                case /* uint64 from_seq */ 3:
-                    message.fromSeq = reader.uint64().toBigInt();
-                    break;
-                case /* uint64 until_seq */ 4:
-                    message.untilSeq = reader.uint64().toBigInt();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: GetTemporalSignersRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string zone = 1; */
-        if (message.zone !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.zone);
-        /* string ledger = 2; */
-        if (message.ledger !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.ledger);
-        /* uint64 from_seq = 3; */
-        if (message.fromSeq !== 0n)
-            writer.tag(3, WireType.Varint).uint64(message.fromSeq);
-        /* uint64 until_seq = 4; */
-        if (message.untilSeq !== 0n)
-            writer.tag(4, WireType.Varint).uint64(message.untilSeq);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message permguard.data.v1.GetTemporalSignersRequest
- */
-export const GetTemporalSignersRequest = new GetTemporalSignersRequest$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class TemporalSignerSpan$Type extends MessageType<TemporalSignerSpan> {
-    constructor() {
-        super("permguard.data.v1.TemporalSignerSpan", [
-            { no: 1, name: "from_seq", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "kid", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "jwk", kind: "scalar", T: 12 /*ScalarType.BYTES*/ }
-        ]);
-    }
-    create(value?: PartialMessage<TemporalSignerSpan>): TemporalSignerSpan {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.fromSeq = 0n;
-        message.kid = "";
-        message.jwk = new Uint8Array(0);
-        if (value !== undefined)
-            reflectionMergePartial<TemporalSignerSpan>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TemporalSignerSpan): TemporalSignerSpan {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* uint64 from_seq */ 1:
-                    message.fromSeq = reader.uint64().toBigInt();
-                    break;
-                case /* string kid */ 2:
-                    message.kid = reader.string();
-                    break;
-                case /* bytes jwk */ 3:
-                    message.jwk = reader.bytes();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: TemporalSignerSpan, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* uint64 from_seq = 1; */
-        if (message.fromSeq !== 0n)
-            writer.tag(1, WireType.Varint).uint64(message.fromSeq);
-        /* string kid = 2; */
-        if (message.kid !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.kid);
-        /* bytes jwk = 3; */
-        if (message.jwk.length)
-            writer.tag(3, WireType.LengthDelimited).bytes(message.jwk);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message permguard.data.v1.TemporalSignerSpan
- */
-export const TemporalSignerSpan = new TemporalSignerSpan$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class GetTemporalSignersResponse$Type extends MessageType<GetTemporalSignersResponse> {
-    constructor() {
-        super("permguard.data.v1.GetTemporalSignersResponse", [
-            { no: 1, name: "producer_class", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "producer", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "instance", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "durable_through", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "signed_through", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 6, name: "acked_through", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 7, name: "spans", kind: "message", repeat: 1 /*RepeatType.PACKED*/, T: () => TemporalSignerSpan }
-        ]);
-    }
-    create(value?: PartialMessage<GetTemporalSignersResponse>): GetTemporalSignersResponse {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.producerClass = "";
-        message.producer = "";
-        message.instance = "";
-        message.durableThrough = 0n;
-        message.signedThrough = 0n;
-        message.ackedThrough = 0n;
-        message.spans = [];
-        if (value !== undefined)
-            reflectionMergePartial<GetTemporalSignersResponse>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: GetTemporalSignersResponse): GetTemporalSignersResponse {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string producer_class */ 1:
-                    message.producerClass = reader.string();
-                    break;
-                case /* string producer */ 2:
-                    message.producer = reader.string();
-                    break;
-                case /* string instance */ 3:
-                    message.instance = reader.string();
-                    break;
-                case /* uint64 durable_through */ 4:
-                    message.durableThrough = reader.uint64().toBigInt();
-                    break;
-                case /* uint64 signed_through */ 5:
-                    message.signedThrough = reader.uint64().toBigInt();
-                    break;
-                case /* uint64 acked_through */ 6:
-                    message.ackedThrough = reader.uint64().toBigInt();
-                    break;
-                case /* repeated permguard.data.v1.TemporalSignerSpan spans */ 7:
-                    message.spans.push(TemporalSignerSpan.internalBinaryRead(reader, reader.uint32(), options));
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: GetTemporalSignersResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string producer_class = 1; */
-        if (message.producerClass !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.producerClass);
-        /* string producer = 2; */
-        if (message.producer !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.producer);
-        /* string instance = 3; */
-        if (message.instance !== "")
-            writer.tag(3, WireType.LengthDelimited).string(message.instance);
-        /* uint64 durable_through = 4; */
-        if (message.durableThrough !== 0n)
-            writer.tag(4, WireType.Varint).uint64(message.durableThrough);
-        /* uint64 signed_through = 5; */
-        if (message.signedThrough !== 0n)
-            writer.tag(5, WireType.Varint).uint64(message.signedThrough);
-        /* uint64 acked_through = 6; */
-        if (message.ackedThrough !== 0n)
-            writer.tag(6, WireType.Varint).uint64(message.ackedThrough);
-        /* repeated permguard.data.v1.TemporalSignerSpan spans = 7; */
-        for (let i = 0; i < message.spans.length; i++)
-            TemporalSignerSpan.internalBinaryWrite(message.spans[i], writer.tag(7, WireType.LengthDelimited).fork(), options).join();
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message permguard.data.v1.GetTemporalSignersResponse
- */
-export const GetTemporalSignersResponse = new GetTemporalSignersResponse$Type();
-// @generated message type with reflection information, may provide speed optimized methods
 class EventStore$Type extends MessageType<EventStore> {
     constructor() {
         super("permguard.data.v1.EventStore", [
             { no: 1, name: "zone", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 2, name: "ledger", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "profile", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 3, name: "profile", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "tenant", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<EventStore>): EventStore {
@@ -2603,6 +2323,7 @@ class EventStore$Type extends MessageType<EventStore> {
         message.zone = "";
         message.ledger = "";
         message.profile = "";
+        message.tenant = "";
         if (value !== undefined)
             reflectionMergePartial<EventStore>(this, message, value);
         return message;
@@ -2620,6 +2341,9 @@ class EventStore$Type extends MessageType<EventStore> {
                     break;
                 case /* string profile */ 3:
                     message.profile = reader.string();
+                    break;
+                case /* string tenant */ 4:
+                    message.tenant = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -2642,6 +2366,9 @@ class EventStore$Type extends MessageType<EventStore> {
         /* string profile = 3; */
         if (message.profile !== "")
             writer.tag(3, WireType.LengthDelimited).string(message.profile);
+        /* string tenant = 4; */
+        if (message.tenant !== "")
+            writer.tag(4, WireType.LengthDelimited).string(message.tenant);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -3481,6 +3208,5 @@ export const PolicyDecisionPoint = new ServiceType("permguard.data.v1.PolicyDeci
  */
 export const TemporalPolicyDecisionPoint = new ServiceType("permguard.data.v1.TemporalPolicyDecisionPoint", [
     { name: "SubmitEvent", options: {}, I: SubmitEventRequest, O: SubmitEventResponse },
-    { name: "GetTemporalConfiguration", options: {}, I: GetTemporalConfigurationRequest, O: GetTemporalConfigurationResponse },
-    { name: "GetSigners", options: {}, I: GetTemporalSignersRequest, O: GetTemporalSignersResponse }
+    { name: "GetTemporalConfiguration", options: {}, I: GetTemporalConfigurationRequest, O: GetTemporalConfigurationResponse }
 ]);

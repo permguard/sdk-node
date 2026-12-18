@@ -18,8 +18,6 @@
 // a schema for them belongs to the policy language, not to this file.
 //
 import { TemporalPolicyDecisionPoint } from "./pdp";
-import type { GetTemporalSignersResponse } from "./pdp";
-import type { GetTemporalSignersRequest } from "./pdp";
 import type { GetTemporalConfigurationResponse } from "./pdp";
 import type { GetTemporalConfigurationRequest } from "./pdp";
 import type { SubmitEventResponse } from "./pdp";
@@ -128,14 +126,6 @@ export interface ITemporalPolicyDecisionPointClient {
      * @generated from protobuf rpc: GetTemporalConfiguration(permguard.data.v1.GetTemporalConfigurationRequest) returns (permguard.data.v1.GetTemporalConfigurationResponse);
      */
     getTemporalConfiguration(input: GetTemporalConfigurationRequest, options?: RpcOptions): UnaryCall<GetTemporalConfigurationRequest, GetTemporalConfigurationResponse>;
-    /**
-     * This plane's own journal watermarks and signer history for one ledger —
-     * which key signed which stretch, public keys included. The same document
-     * the HTTP binding serves at `/temporal/v1alpha1/zones/{zone}/ledgers/{ledger}/signers`.
-     *
-     * @generated from protobuf rpc: GetSigners(permguard.data.v1.GetTemporalSignersRequest) returns (permguard.data.v1.GetTemporalSignersResponse);
-     */
-    getSigners(input: GetTemporalSignersRequest, options?: RpcOptions): UnaryCall<GetTemporalSignersRequest, GetTemporalSignersResponse>;
 }
 // ─── permguard.api.pdp.temporal.v1alpha1 ─────────────────────────────────────
 // 
@@ -175,16 +165,5 @@ export class TemporalPolicyDecisionPointClient implements ITemporalPolicyDecisio
     getTemporalConfiguration(input: GetTemporalConfigurationRequest, options?: RpcOptions): UnaryCall<GetTemporalConfigurationRequest, GetTemporalConfigurationResponse> {
         const method = this.methods[1], opt = this._transport.mergeOptions(options);
         return stackIntercept<GetTemporalConfigurationRequest, GetTemporalConfigurationResponse>("unary", this._transport, method, opt, input);
-    }
-    /**
-     * This plane's own journal watermarks and signer history for one ledger —
-     * which key signed which stretch, public keys included. The same document
-     * the HTTP binding serves at `/temporal/v1alpha1/zones/{zone}/ledgers/{ledger}/signers`.
-     *
-     * @generated from protobuf rpc: GetSigners(permguard.data.v1.GetTemporalSignersRequest) returns (permguard.data.v1.GetTemporalSignersResponse);
-     */
-    getSigners(input: GetTemporalSignersRequest, options?: RpcOptions): UnaryCall<GetTemporalSignersRequest, GetTemporalSignersResponse> {
-        const method = this.methods[2], opt = this._transport.mergeOptions(options);
-        return stackIntercept<GetTemporalSignersRequest, GetTemporalSignersResponse>("unary", this._transport, method, opt, input);
     }
 }

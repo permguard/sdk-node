@@ -74,9 +74,7 @@ test("HTTP implements the native v1 contract and structured refusals", async () 
     });
   });
   const port = await listenHttp(server);
-  const client = new Client(`http://127.0.0.1:${port}`, {
-    headers: { authorization: "Bearer test" },
-  });
+  const client = new Client(`http://127.0.0.1:${port}`);
 
   try {
     const result = await client.evaluate({
@@ -196,9 +194,7 @@ test("gRPC uses permguard.data.v1 with batch, discovery, and metadata errors", a
   };
   server.addService(pdpService, implementation);
   const port = await listenGrpc(server);
-  const client = new Client(`grpc://127.0.0.1:${port}`, {
-    headers: { authorization: "Bearer test" },
-  });
+  const client = new Client(`grpc://127.0.0.1:${port}`);
 
   try {
     const result = await client.evaluate({
@@ -216,7 +212,8 @@ test("gRPC uses permguard.data.v1 with batch, discovery, and metadata errors", a
     assert.equal(result.decision, true);
     assert.equal(result.requestId, "r1");
     assert.deepEqual(result.context?.policies, ["policy-1"]);
-    assert.equal(authorization, "Bearer test");
+    // A client without a credential sends none.
+    assert.equal(authorization, "");
     assert.equal(batch.decision, false);
     assert.equal(batch.evaluations.length, 2);
     assert.equal(configuration.interface, "permguard.api.pdp.native.v1");
@@ -289,11 +286,44 @@ test("wire mapping preserves presence and rejects lossy JSON numbers", () => {
   }
 });
 
+test("the tenant beside the zone is sent on both transports, and left out when absent", () => {
+  const tenant = "0198f2aa-0000-7000-8000-000000000077";
+  const named = { zone: "acme", ledger: "documents", tenant };
+  assert.equal(requestToJson(named).tenant, tenant);
+  assert.equal(requestToProto(named).tenant, tenant);
+  const left = { zone: "acme", ledger: "documents" };
+  assert.equal("tenant" in requestToJson(left), false);
+  assert.equal(requestToProto(left).tenant, "");
+});
+
 test("endpoints reject embedded credentials", () => {
   assert.throws(
     () => new Client("http://user:secret@pdp.example"),
     /must not contain credentials/,
   );
+});
+
+test("an HTTP endpoint's path is where its calls go; a gRPC endpoint names none", async () => {
+  const paths: string[] = [];
+  const server = http.createServer((request, response) => {
+    paths.push(request.url ?? "");
+    request.resume();
+    request.on("end", () => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ decision: true }));
+    });
+  });
+  const port = await listenHttp(server);
+  const client = new Client(`http://127.0.0.1:${port}/billing/`);
+  try {
+    assert.equal((await client.evaluate(sample)).decision, true);
+    assert.deepEqual(paths, ["/billing/access/v1/evaluation"]);
+  } finally {
+    client.close();
+    server.close();
+  }
+  assert.throws(() => new Client("grpc://127.0.0.1:7443/billing"), /must not contain credentials, a path/);
+  assert.throws(() => new Client("https://127.0.0.1:7443/billing?x=1"), /must not contain credentials, a query/);
 });
 
 const sample: EvaluateRequest = {
@@ -415,11 +445,13 @@ test("an HTTP timeout bounds the whole call (BUG-0309)", async () => {
 });
 
 test("an HTTP error whose body is not JSON is a refusal with its status (BUG-0282)", async () => {
+  // The answers, in the order the calls below ask them.
+  const cases = ["413", "401", "200"];
   const server = http.createServer((request, response) => {
     const ledger = new URL(request.url ?? "/", "http://x").searchParams.get("l");
     request.resume();
     request.on("end", () => {
-      const seen = request.headers["x-case"];
+      const seen = cases.shift();
       if (seen === "413") {
         response.writeHead(413, { "content-type": "text/plain" });
         response.end("length limit exceeded");
@@ -433,10 +465,9 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
     });
   });
   const port = await listenHttp(server);
-  const client = (value: string) =>
-    new Client(`http://127.0.0.1:${port}`, { headers: { "x-case": value } });
+  const client = () => new Client(`http://127.0.0.1:${port}`);
   try {
-    const big = client("413");
+    const big = client();
     await assert.rejects(big.evaluate(sample), (error: unknown) => {
       assert.ok(error instanceof Refusal);
       assert.equal(error.httpStatus, 413);
@@ -446,7 +477,7 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
       return true;
     });
     big.close();
-    const empty = client("401");
+    const empty = client();
     await assert.rejects(empty.evaluate(sample), (error: unknown) => {
       assert.ok(error instanceof Refusal);
       assert.equal(error.httpStatus, 401);
@@ -454,8 +485,10 @@ test("an HTTP error whose body is not JSON is a refusal with its status (BUG-028
       return true;
     });
     empty.close();
-    const ok = client("200");
-    await assert.rejects(ok.evaluate(sample), /decode Permguard HTTP response/);
+    const ok = client();
+    // A success that does not read is malformed_response, class unavailable, in every SDK.
+    await assert.rejects(ok.evaluate(sample), (error: unknown) =>
+      error instanceof Refusal && error.code === Refusal.MALFORMED_RESPONSE && error.errorClass === Refusal.UNAVAILABLE);
     ok.close();
   } finally {
     await closeHttp(server);
@@ -568,7 +601,7 @@ test("a timeout and an unreachable plane are the same refusal on both transports
     for (const scheme of ["http", "grpc"]) {
       for (const [where, code] of [
         [port, Refusal.TIMEOUT],
-        [gone, Refusal.UNREACHABLE],
+        [gone, Refusal.CONNECT_FAILED],
       ] as const) {
         const client = new Client(`${scheme}://127.0.0.1:${where}`, { timeoutMs: 500 });
         try {
@@ -588,6 +621,59 @@ test("a timeout and an unreachable plane are the same refusal on both transports
   } finally {
     for (const socket of held) socket.destroy();
     await new Promise<void>((resolve) => silent.close(() => resolve()));
+  }
+});
+
+test("a peer that closes the connection or speaks no TLS is the same refusal on both transports (BUG-0284)", { timeout: 20_000 }, async () => {
+  const listen = async (serve: (socket: net.Socket) => void) => {
+    const server = net.createServer(serve);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return server;
+  };
+  // A peer that accepts the connection and closes it without a word.
+  const closing = await listen((socket) => socket.destroy());
+  // A plaintext HTTP server, called with TLS.
+  const plaintext = await listen((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () =>
+      socket.end("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    );
+  });
+  // A peer that starts an answer and closes the connection before its end.
+  const cut = await listen((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () =>
+      socket.end("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"deci"),
+    );
+  });
+  const port = (server: net.Server) => (server.address() as net.AddressInfo).port;
+  const sample: EvaluateRequest = { zone: "z", ledger: "l" };
+  try {
+    for (const endpoint of [
+      `http://127.0.0.1:${port(closing)}`,
+      `grpc://127.0.0.1:${port(closing)}`,
+      `https://127.0.0.1:${port(plaintext)}`,
+      `grpcs://127.0.0.1:${port(plaintext)}`,
+      `http://127.0.0.1:${port(cut)}`,
+    ]) {
+      const client = new Client(endpoint, { timeoutMs: 5000 });
+      try {
+        await assert.rejects(
+          client.evaluate(sample),
+          (error: unknown) =>
+            error instanceof Refusal &&
+            error.errorClass === Refusal.UNAVAILABLE &&
+            error.code === Refusal.CONNECT_FAILED,
+          endpoint,
+        );
+      } finally {
+        client.close();
+      }
+    }
+  } finally {
+    for (const server of [closing, plaintext, cut]) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   }
 });
 
