@@ -30,6 +30,8 @@ export const KINDS: Readonly<Record<string, { naming: Naming; port?: number }>> 
   host: { naming: "always" },
   application: { naming: "always" },
   "tenant-plane": { naming: "never" },
+  /** An unfederated Host: named by its host_id, as a Host is, and admitted nowhere a Host is. */
+  "infrastructure-host": { naming: "always" },
 };
 
 const PRINCIPALS = ["identity", "service-account"];
@@ -93,7 +95,10 @@ export class Identifier {
     }
     refuse(naming === "never", `the ${kind} is one per partition: it takes no name`);
     refuse(tail.length !== 1 || !isName(tail[0]), "one name after the kind, `[a-z0-9-]`, 1 to 63 characters, never `tenants`");
-    refuse(kind === "host" && !UUID.test(tail[0]), "a Host's name is its host_id, a UUID in lower case");
+    refuse(
+      (kind === "host" || kind === "infrastructure-host") && !UUID.test(tail[0]),
+      "a Host's name is its host_id, a UUID in lower case",
+    );
     return make(undefined, undefined, tail[0]);
   }
 
