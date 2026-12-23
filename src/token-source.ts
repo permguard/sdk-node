@@ -13,8 +13,9 @@
 // | mTLS     | `certificate` | `Bearer`, `cnf.x5t#S256` | `Authorization: Bearer`, the certificate |
 //
 // A credential that shows no certificate reaches no mTLS listener: refused before anything is
-// asked or sent. A token never outlives the certificate shown, and while the credential cannot give
-// another, the one held serves until it ends.
+// asked or sent. A token never outlives the certificate shown. While the Authority Plane is
+// unavailable (a refusal of class `unavailable`), the one held serves until it ends; any other
+// failure drops it.
 //
 // | Exchange                 | At `/authority/v1/token`                                                         |
 // | ------------------------ | -------------------------------------------------------------------------------- |
@@ -32,9 +33,10 @@ import {
   Token,
   type TokenEndpoint,
   usage,
+  utc,
 } from "./credential";
 import type { ProofKey } from "./dpop";
-import { classOfStatus, Refusal } from "./errors";
+import { Refusal } from "./errors";
 import { exchange, header, jsonOf } from "./exchange";
 import { Identifier } from "./identifier";
 import { type AuthorityPlane, Platform } from "./platform";
@@ -117,8 +119,11 @@ export class TokenSource {
       this.keep(key, issued);
       return issued.token;
     } catch (error) {
-      // While the credential cannot give another, the token held serves until it ends.
-      if (held !== undefined && Date.now() < held.expiresAt) return held.token;
+      // While the Authority Plane is unavailable, the token held serves until it ends; any other
+      // failure, a refusal above all, drops it.
+      const unavailable = error instanceof Refusal && error.errorClass === Refusal.UNAVAILABLE;
+      if (unavailable && held !== undefined && Date.now() < held.expiresAt) return held.token;
+      if (this.held.get(key) === held) this.held.delete(key);
       throw error;
     }
   }
@@ -126,7 +131,7 @@ export class TokenSource {
   private async ask(binding: Binding, shown: Certificate | undefined, proofKey: ProofKey | undefined, bound: string): Promise<Held> {
     const asked = Date.now();
     if (shown !== undefined && shown.notAfter.getTime() <= asked) {
-      throw usage(`the certificate of ${shown.identifier} expired: no token is asked with it; renew the certificate`);
+      throw usage(`the certificate of ${shown.identifier} expired at ${utc(shown.notAfter)}: no new token is asked with it; renew the certificate`);
     }
     const endpoint = new AuthorityTokenEndpoint(this.platform, this.ca, this.resource, binding, shown, proofKey);
     const token = await this.credential.token({ resource: this.resource, binding, endpoint });
@@ -274,7 +279,10 @@ function tokenRefusal(status: number, body: Record<string, unknown> | undefined,
         : "the Authority Plane did not accept the JWT: no Identity Source the identity it maps to admits names its issuer, it is for " +
           "another audience, expired or already used (a JWT is spent at the token endpoint: give a new one), or the identity is not active";
   }
-  return new Refusal(classOfStatus(status), code, detail, { httpStatus: status });
+  // The token endpoint refuses a request with 400 and a credential with 401 or 403; any other answer
+  // is an Authority Plane that could not answer, as a call that never reached it.
+  const errorClass = status === 400 ? "validation" : status === 401 || status === 403 ? "authorization" : Refusal.UNAVAILABLE;
+  return new Refusal(errorClass, code, detail, { httpStatus: status });
 }
 
 /** A token the client never sends: it is not the token asked. */

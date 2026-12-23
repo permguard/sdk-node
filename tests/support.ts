@@ -185,6 +185,7 @@ export function platformDocument(url: string, authority = "permguard://acme.com/
     platform: "permguard://acme.com/global/eu-west-1/platform-plane",
     org: "acme.com",
     partition: "global",
+    infrastructure: { sources: [{ name: "local", kind: "x509" }] },
     authority: { identifier: authority, url, issuer: ISSUER },
     audit: { identifier: "permguard://acme.com/global/eu-west-1/audit-plane", peer: url, url, history: [] },
     inventory: { identifier: "permguard://acme.com/global/eu-west-1/inventory-plane", peer: url, url, history: [] },
@@ -199,6 +200,8 @@ export interface AuthorityQuirks {
   iss?: string;
   /** Binds a token to another certificate than the one shown. */
   wrongConfirmation?: boolean;
+  /** Answers every ask with this status and OAuth error, read on each ask: set it to refuse from then on. */
+  refuse?: { status: number; error: string };
 }
 
 /** One token the Authority Plane issued: what it was asked with and what it carries. */
@@ -228,6 +231,7 @@ export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Pr
   const server = await serve(pki, pki.issue(`authority-${randomBytes(4).toString("hex")}`, "DNS:localhost", { usage: "serverAuth" }), "ask", (request, body, response) => {
     const form = new URLSearchParams(body);
     const url = `${server.url}/authority/v1/token`;
+    if (quirks.refuse !== undefined) return json(response, quirks.refuse.status, { error: quirks.refuse.error });
     const peer = (request.socket as TLSSocket).getPeerCertificate();
     const shown = peer && peer.raw ? peer : undefined;
     const assertion = form.get("client_assertion") ?? undefined;
@@ -336,7 +340,9 @@ export function checkCall(call: {
   const [scheme, token] = call.authorization.split(" ");
   if (!token) return { refused: "no token" };
   const carried = claims(token);
-  if (carried.aud !== DATA_PLANE) return { refused: "aud" };
+  // RFC 7519: `aud` is a string, or an array of them.
+  const audiences = Array.isArray(carried.aud) ? carried.aud : [carried.aud];
+  if (!audiences.includes(DATA_PLANE)) return { refused: "aud" };
   const cnf = carried.cnf as Record<string, string> | undefined;
   if (call.mode === "mtls") {
     if (scheme !== "Bearer" || call.proof !== undefined || cnf?.["x5t#S256"] === undefined) return { refused: "an mTLS listener takes a certificate's token" };

@@ -22,7 +22,7 @@
 // private key, a JWT or a token.
 
 import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
-import { promises as fs, lstatSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { inspect } from "node:util";
 import { ProofKey } from "./dpop";
 import { Refusal } from "./errors";
@@ -174,7 +174,10 @@ export const Credential = {
    */
   fromFiles(options: { cert: string; key: string; chain?: string }): Credential {
     if (!options.cert || !options.key) throw usage("a certificate is named by its file and its private key file");
-    return new CertificateFiles(options.cert, options.key, options.chain);
+    const files = new CertificateFiles(options.cert, options.key, options.chain);
+    // Read now: a missing, unreadable or wrong file is refused when the credential is made.
+    files.load();
+    return files;
   },
 
   /**
@@ -219,6 +222,7 @@ export const Credential = {
     if (headerOf(token)?.typ !== "at+jwt") throw usage("the token given is not an access token, a JWT of `typ` at+jwt");
     const claims = claimsOf(token)!;
     if (typeof claims.exp !== "number") throw usage("the token given names no `exp`");
+    const audience = audienceOf(claims);
     const keyPem = readPrivate(options.key, "the private key").toString("utf8");
     let certificate: Certificate | undefined;
     let proofKey: ProofKey;
@@ -248,7 +252,7 @@ export const Credential = {
       );
     }
     const given = new Token(token, certificate === undefined ? "DPoP" : "Bearer", new Date(claims.exp * 1000), Object.values(confirmation)[0]);
-    return new Given(given, claims.aud, proofKey, certificate);
+    return new Given(given, audience, proofKey, certificate);
   },
 };
 
@@ -260,9 +264,19 @@ abstract class CertificateCredential implements Credential {
   protected abstract read(): Promise<{ chain: string; key: string; named: string }>;
 
   async certificate(): Promise<Certificate> {
-    const { chain, key, named } = await this.read();
-    // The same certificate and key are the same certificate: what a connection shows is kept.
-    if (this.held?.digest !== digestOf(chain, key)) this.held = certificateOf(chain, key, named);
+    try {
+      return this.hold(await this.read());
+    } catch (error) {
+      // What is read holds no certificate and its key, as halfway through a replacement: the
+      // certificate held serves until it expires.
+      if (this.held !== undefined && Date.now() < this.held.notAfter.getTime()) return this.held;
+      throw error;
+    }
+  }
+
+  /** The certificate of what was read: the one held when it is the same certificate and key, as a connection shows it. */
+  protected hold(read: { chain: string; key: string; named: string }): Certificate {
+    if (this.held?.digest !== digestOf(read.chain, read.key)) this.held = certificateOf(read.chain, read.key, read.named);
     return this.held;
   }
 
@@ -275,7 +289,7 @@ abstract class CertificateCredential implements Credential {
   }
 }
 
-/** A certificate kept in files: read again whenever they change. */
+/** A certificate kept in files: read when made, and again whenever they change. */
 class CertificateFiles extends CertificateCredential {
   private stamped: { stamp: string; chain: string; key: string } | undefined;
 
@@ -287,16 +301,27 @@ class CertificateFiles extends CertificateCredential {
     super();
   }
 
+  /** Reads the files now, as the credential is made: refused when they hold no certificate and its key. */
+  load(): void {
+    this.hold(this.readNow());
+  }
+
   protected async read(): Promise<{ chain: string; key: string; named: string }> {
+    return this.readNow();
+  }
+
+  private readNow(): { chain: string; key: string; named: string } {
     const paths = [this.cert, this.key, ...(this.chain === undefined ? [] : [this.chain])];
     // A replaced file, or a link moved to another, has another stamp: read again (SEC-020).
-    const stats = await Promise.all(paths.map((path) => fs.stat(path))).catch((error: Error) => {
-      throw usage(`reading the certificate: ${error.message}`);
-    });
-    const stamp = stats.map((each) => `${each.ino}:${each.size}:${each.mtimeMs}:${each.ctimeMs}`).join("|");
+    let stamp: string;
+    try {
+      stamp = paths.map((path) => statSync(path)).map((each) => `${each.ino}:${each.size}:${each.mtimeMs}:${each.ctimeMs}`).join("|");
+    } catch (error) {
+      throw usage(`reading the certificate: ${error instanceof Error ? error.message : String(error)}`);
+    }
     if (this.stamped?.stamp !== stamp) {
-      const certificate = readFileSync(this.cert, "utf8");
-      const chain = this.chain === undefined ? certificate : `${certificate.trimEnd()}\n${readFileSync(this.chain, "utf8")}`;
+      const certificate = readPublic(this.cert, "the certificate file");
+      const chain = this.chain === undefined ? certificate : `${certificate.trimEnd()}\n${readPublic(this.chain, "the chain file")}`;
       this.stamped = { stamp, chain, key: readPrivate(this.key, "the private key").toString("utf8") };
     }
     return { chain: this.stamped.chain, key: this.stamped.key, named: this.cert };
@@ -360,7 +385,7 @@ class Jwt implements Credential {
 class Given implements Credential {
   constructor(
     private readonly given: Token,
-    private readonly audience: unknown,
+    private readonly audience: string,
     private readonly key: ProofKey,
     private readonly shown: Certificate | undefined,
   ) {}
@@ -376,9 +401,14 @@ class Given implements Credential {
   async token(request: TokenRequest): Promise<Token> {
     if (this.audience !== request.resource) throw usage(`the token given is not for ${request.resource}: its \`aud\` names another destination`);
     if (this.shown !== undefined && request.binding !== "certificate") {
-      throw usage("the token given is bound to its certificate: it is sent to listeners that ask for one only");
+      throw usage(
+        "the token given is bound to its certificate (cnf.x5t#S256) and is sent beside it to listeners with mutual TLS only: " +
+          "this listener asks for no client certificate",
+      );
     }
-    if (Date.now() >= this.given.expiresAt.getTime()) throw usage("the token given expired: a token given is never renewed");
+    if (Date.now() >= this.given.expiresAt.getTime()) {
+      throw new Refusal("authorization", "unauthenticated", `the token given expired at ${utc(this.given.expiresAt)}: a token given is never renewed`);
+    }
     return this.given;
   }
 
@@ -397,6 +427,29 @@ function compactJwt(text: string): string {
     throw usage("the JWT given is not one compact JWT: three base64url parts, one printable word");
   }
   return text;
+}
+
+/** The one Plane a token given is for: its `aud`, a string or an array of one string (RFC 7519). */
+function audienceOf(claims: Record<string, unknown>): string {
+  const audience = Array.isArray(claims.aud) && claims.aud.length === 1 ? claims.aud[0] : claims.aud;
+  if (typeof audience !== "string" || audience === "") {
+    throw usage("the token given names no `aud`, the one Plane it is for: a string, or an array of one");
+  }
+  return audience;
+}
+
+/** `date` as an ISO-8601 time in UTC to the second, as a refusal names a time. */
+export function utc(date: Date): string {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** The text of a public file: a certificate or its chain. */
+function readPublic(path: string, what: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    throw usage(`${what} ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function digestOf(chain: string, key: string): string {

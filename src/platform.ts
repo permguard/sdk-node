@@ -41,11 +41,11 @@ export class Platform {
     try {
       parsed = new URL(endpoint);
     } catch {
-      throw usage(`the Platform Plane's endpoint ${JSON.stringify(endpoint)} is not a URL`);
+      throw usage(`the Platform Plane's endpoint is an https:// address with no path, query, fragment or user: not ${JSON.stringify(endpoint)}`);
     }
     // Discovery says where a credential goes: it is read only over verified TLS.
-    if (parsed.protocol !== "https:" || parsed.search || parsed.hash || parsed.username || parsed.password) {
-      throw usage("the Platform Plane's endpoint is an https:// address, with no credentials, query or fragment");
+    if (parsed.protocol !== "https:" || !["", "/"].includes(parsed.pathname) || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      throw usage(`the Platform Plane's endpoint is an https:// address with no path, query, fragment or user: not ${JSON.stringify(endpoint)}`);
     }
     this.endpoint = parsed;
   }

@@ -228,7 +228,8 @@ These are the variables every Permguard SDK, the CLI and a Host read for a crede
 A private key or a JWT file is read only as the Permguard CLI reads its own: the reader's own file, named, not linked to, that nobody else may read (`chmod 600`), or a file root owns that its group may only read (`chmod 440`), as an orchestrator mounts a secret; any other is refused, and the refusal says which `chmod` to run.
 On Windows the owner-only rule is the file's access list: the Java and .NET SDKs refuse a file whose access list lets anybody but its owner, SYSTEM and the Administrators read it; the Go, Node, Python and Rust SDKs, whose standard libraries read no access list, do not check it there, and the deployment keeps the file its owner's.
 A credential that exchanges at the token endpoint, a certificate, an SVID or a JWT, also needs the Platform Plane's address, `PERMGUARD_PLATFORM_ENDPOINT`, or the client's `platformEndpoint`: the SDK reads there the Authority Plane's address and the issuer its tokens carry, once at start and again every five minutes; without it, the first token asked is refused `usage`, naming both.
-The certificate and its key are read again whenever they change, and so is an SVID at half its validity.
+The certificate and its key are read when the credential is made, so a missing or wrong file is refused at start, and again whenever they change; an SVID is read again at half its validity.
+While what is read holds no certificate and its key, as halfway through a replacement, the certificate held serves until it expires.
 
 ```bash
 PERMGUARD_PLATFORM_ENDPOINT=https://platform.acme.com:11443
@@ -251,7 +252,8 @@ A rotated certificate gets its own token and its own connections, so a certifica
 A token the Authority Plane issues for another destination, by another issuer or bound to another key than the one asked is never sent: the call is refused with code `unauthenticated`.
 
 `Credential.fromToken(token, { key })` sends a `DPoP` token you got elsewhere, `key` the file of the private key its `cnf.jkt` names, with a proof of each request; `Credential.fromToken(token, { cert, key })` sends a certificate-bound one beside its certificate, toward listeners that ask for one.
-A token given is never renewed, and is refused before anything is sent unless it is an access token (`typ` `at+jwt`) bound to the key given, for the `resource`, and not expired: no token travels without its key.
+A token given is never renewed: it is refused `usage` when it is given unless it is an access token (`typ` `at+jwt`) bound to the key given, with an `exp` and an `aud`, a string or an array of one.
+Before anything is sent, one for another `resource` is refused `usage`, a certificate-bound one toward a TLS listener `usage`, and an expired one `unauthenticated`: no token travels without its key.
 A credential travels only over TLS: a client with one is refused on `http://` and `grpc://`.
 The development configurations Permguard ships grant `decision.evaluate` to everybody, so the quick start needs no credential.
 See the [Authority Plane](https://docs.permguard.com/how-it-works/authority-plane) for Identity Sources, identities and permissions.
@@ -269,20 +271,19 @@ The client asks it three questions:
 
 A `Token` is its `value`, its `type`, `"DPoP"` or `"Bearer"`, its `expiresAt`, and `bound`, the thumbprint it is bound to: the proof key's `jkt` for `DPoP`, the certificate's `x5t#S256` for `Bearer`.
 The client refuses a token of another type or bound to another key, `unauthenticated`, and never sends it; it holds the token, renews it when a third of its lifetime is left, never past the certificate's end, and drops it when a Plane refuses it.
+While the Authority Plane is unavailable, a refusal of class `unavailable`, the token held serves until it ends; any other failure to get a new one drops it.
 `request.endpoint` exchanges at the token endpoint of the Authority Plane the Platform Plane names, as the built-ins do: `exchangeCertificate()` with the certificate the connection shows, `exchangeAssertion(jwt)` with a JWT and a DPoP proof of the proof key.
 
-An example, written here only: an Authority Plane of another product that speaks Permguard's contract, and issues tokens bound to a key the credential makes.
+An example, written here only: a workload whose platform hands it a JWT of an `oidc` Identity Source over a local endpoint.
 
 ```typescript
-import { type Certificate, type Credential, ProofKey, Token, type TokenRequest } from "@permguard/permguard";
+import { type Certificate, type Credential, ProofKey, type Token, type TokenRequest } from "@permguard/permguard";
 
-class OtherAuthorityPlane implements Credential {
+/** A JWT the platform hands this workload at a local endpoint, exchanged at the Authority Plane for a token bound to a key it makes once. */
+class HandedJwt implements Credential {
   private readonly key = ProofKey.generate();
 
-  constructor(
-    private readonly tokenUrl: string,
-    private readonly assertion: () => Promise<string>,
-  ) {}
+  constructor(private readonly url: string) {}
 
   async certificate(): Promise<Certificate | undefined> {
     return undefined;
@@ -293,21 +294,14 @@ class OtherAuthorityPlane implements Credential {
   }
 
   async token(request: TokenRequest): Promise<Token> {
-    const answer = await fetch(this.tokenUrl, {
-      method: "POST",
-      headers: { dpop: this.key.proof("POST", this.tokenUrl, undefined, undefined) },
-      body: new URLSearchParams({
-        grant_type: "client_credentials",
-        client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        client_assertion: await this.assertion(),
-        resource: request.resource,
-      }),
-    });
-    const issued = (await answer.json()) as { access_token: string; expires_in: number };
-    return new Token(issued.access_token, "DPoP", new Date(Date.now() + issued.expires_in * 1000), this.key.jkt);
+    // A JWT is spent at the token endpoint: one asked of the platform for each token.
+    const answer = await fetch(this.url, { signal: AbortSignal.timeout(5_000) });
+    return request.endpoint.exchangeAssertion((await answer.text()).trim());
   }
 }
 ```
+
+`new Client(endpoint, { resource, credential: new HandedJwt("http://127.0.0.1:8080/jwt") })` takes it as it takes a built-in; with no certificate to show, it reaches TLS listeners only, as a built-in JWT does.
 
 ### Proving which data plane answered
 
