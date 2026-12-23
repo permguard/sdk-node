@@ -16,7 +16,7 @@ export class Refusal extends Error {
   static readonly CONFLICT = "conflict";
   /** The code of a server reached that is not the data plane named: its certificate does not name `resource` as its URI SAN. */
   static readonly IDENTITY_MISMATCH = "identity_mismatch";
-  /** The code of a listener that asks for a client certificate a client signing in with an access key or a token has not. */
+  /** The code of a listener that asks for a client certificate a client whose credential shows none has not. */
   static readonly TLS_CLIENT_CERTIFICATE_REQUIRED = "tls_client_certificate_required";
 
   readonly errorClass: string;

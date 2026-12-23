@@ -5,7 +5,7 @@ import type { ClientOptions as GrpcClientOptions } from "@grpc/grpc-js";
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as tls from "node:tls";
-import { claimsOf, type Credentials, uriSans, usage } from "./credentials";
+import { type Credential, uriSans, usage } from "./credential";
 import { Refusal } from "./errors";
 import { GrpcTransport } from "./grpc-transport";
 import { HttpTransport } from "./http-transport";
@@ -18,14 +18,14 @@ export interface ClientOptions {
   /**
    * The data plane's identifier, `permguard://{org}/{partition}/{region}/data-plane/{name}`: the
    * destination every token is asked for. Given by the caller, never taken from the server;
-   * required with `credentials`.
+   * required with `credential`.
    */
   resource?: string;
-  /** The one credential the client signs in with; none for a listener that asks for none. */
-  credentials?: Credentials;
+  /** The one credential the client proves who it is with, a built-in of `Credential` or one of a package's own; none for a listener that asks for none. */
+  credential?: Credential;
   /**
-   * The Platform Plane's address, where the client reads the Authority Plane its tokens are asked
-   * of; `PERMGUARD_PLATFORM_ENDPOINT` when not set.
+   * The Platform Plane's address, where a credential that exchanges at the token endpoint reads the
+   * Authority Plane; `PERMGUARD_PLATFORM_ENDPOINT` when not set.
    */
   platformEndpoint?: string;
   /**
@@ -64,9 +64,9 @@ export class Client {
     }
     const secure = parsed.protocol === "https:" || parsed.protocol === "grpcs:";
     const resource = options.resource === undefined ? undefined : dataPlane(options.resource);
-    if (options.credentials !== undefined) {
+    if (options.credential !== undefined) {
+      if (!isCredential(options.credential)) throw usage("a credential implements `Credential`: `certificate()`, `proofKey()` and `token(request)`");
       if (resource === undefined) throw usage("a client with a credential names the data plane it asks: `resource`, its identifier");
-      if (options.credentials.source.kind === "token") checkGivenToken(options.credentials.source.token.reveal(), resource);
       // A credential and its token travel only over TLS.
       if (!secure) throw usage("a credential is sent only over TLS: the endpoint is https:// or grpcs://");
     }
@@ -77,9 +77,7 @@ export class Client {
     const trust: ServerTrust = { ca, mismatch: {} };
     if (options.expectIdentifier) trust.checkServerIdentity = expecting(resource!, trust.mismatch!);
     const source =
-      options.credentials === undefined
-        ? undefined
-        : new TokenSource(options.credentials, resource!, ca, platformEndpointOf(options.credentials, options.platformEndpoint));
+      options.credential === undefined ? undefined : new TokenSource(options.credential, resource!, ca, platformEndpointOf(options.platformEndpoint));
     switch (parsed.protocol) {
       case "http:":
       case "https:":
@@ -158,27 +156,10 @@ function expecting(resource: string, held: { refused?: Refusal }): ServerTrust["
   };
 }
 
-/**
- * Refuses a given token that is not an access key's bearer for `resource`: an access token (`typ`
- * `at+jwt`), bound to no key (no `cnf`), whose `aud` is the resource; refused before anything is
- * sent, as in every Permguard SDK.
- */
-function checkGivenToken(token: string, resource: string): void {
-  const parts = token.split(".");
-  let header: unknown;
-  try {
-    header = parts.length === 3 ? JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) : undefined;
-  } catch {
-    header = undefined;
-  }
-  const claims = claimsOf(token);
-  if (claims === undefined || (header as { typ?: unknown } | undefined)?.typ !== "at+jwt") {
-    throw usage("the token given is not an access token, a JWT of `typ` at+jwt");
-  }
-  if (claims.cnf !== undefined) {
-    throw usage("the token given is bound to a key (`cnf`): only an access key's bearer is given; a credential with a key gets its own tokens");
-  }
-  if (claims.aud !== resource) throw usage(`the token given is not for ${resource}: its \`aud\` names another destination`);
+/** Whether `value` answers the three questions of a credential. */
+function isCredential(value: unknown): value is Credential {
+  const held = value as Partial<Credential> | null;
+  return typeof held?.certificate === "function" && typeof held.proofKey === "function" && typeof held.token === "function";
 }
 
 /**
@@ -232,8 +213,8 @@ export function defaultAuthorities(): string {
 
 /**
  * Refuses an authority whose name constraints state a URI subtree, permitted or excluded
- * (`req1-iam-community.md` Attestation, 1. Create the CA, as the server's own check): a TLS client
- * refuses every certificate with a URI SAN under a URI subtree, so no Plane serving its attestation
+ * (`req1-iam-community.md` Credentials, 1. Create the CA, as the server's own check): a TLS client
+ * refuses every certificate with a URI SAN under a URI subtree, so no Plane serving its credential
  * could be reached. Never stripped, never skipped.
  */
 function checkNoUriSubtree(path: string, certificate: X509Certificate): void {
@@ -246,7 +227,7 @@ function checkNoUriSubtree(path: string, certificate: X509Certificate): void {
   if (names) {
     throw usage(
       `the CA file ${path}: \`${oneLine(certificate.subject)}\` constrains URI names, which TLS clients cannot verify: ` +
-        "every certificate with a URI SAN under it is refused, so no Plane serving its attestation could be reached; " +
+        "every certificate with a URI SAN under it is refused, so no Plane serving its credential could be reached; " +
         "limit the CA with a DNS subtree, `nameConstraints=critical,permitted;DNS:<domain>`",
     );
   }
@@ -316,14 +297,9 @@ function element(der: Buffer, at: number, end: number, expected?: number): { tag
   return { tag, start, end: start + length };
 }
 
-/** The Platform Plane's address of a credential that gets its tokens: the one given or `PERMGUARD_PLATFORM_ENDPOINT`. */
-function platformEndpointOf(credentials: Credentials, given: string | undefined): string | undefined {
-  if (credentials.source.kind === "token") return undefined;
-  const endpoint = (given ?? process.env.PERMGUARD_PLATFORM_ENDPOINT ?? "").trim();
-  if (!endpoint) {
-    throw usage("the SDK finds the Authority Plane at the Platform Plane: `platformEndpoint` or PERMGUARD_PLATFORM_ENDPOINT");
-  }
-  return endpoint;
+/** The Platform Plane's address: the one given, else `PERMGUARD_PLATFORM_ENDPOINT`, else none. */
+function platformEndpointOf(given: string | undefined): string | undefined {
+  return (given ?? process.env.PERMGUARD_PLATFORM_ENDPOINT ?? "").trim() || undefined;
 }
 
 function timeout(value: number): number {

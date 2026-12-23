@@ -5,7 +5,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import type { Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
-import type { Attested, Listener } from "./credentials";
+import type { Certificate, Listener } from "./credential";
 import { classOfStatus, Refusal } from "./errors";
 import { type Answer, exchange, header } from "./exchange";
 import type { Configuration, EvaluateRequest, EvaluateResponse } from "./models";
@@ -21,14 +21,14 @@ const MAX_IDLE_CONNECTIONS = 64;
 
 /**
  * One connection to the data plane, with what it learnt: the listener's profile, from its own
- * handshake, and the DPoP nonce its replica gave it. A connection shows one attestation for its
+ * handshake, and the DPoP nonce its replica gave it. A connection shows one certificate for its
  * life: a rotated certificate opens new connections, so a certificate, its token and the
  * connection that shows them rotate together (SEC-020).
  */
 interface Connection {
   /** An agent of one socket: a request and its nonce retry go on the same connection. */
   agent: https.Agent;
-  /** The digest of the attestation it shows; empty for none. */
+  /** The digest of the certificate it shows; empty for none. */
   digest: string;
   socket?: Socket;
   nonce?: string;
@@ -93,14 +93,14 @@ export class HttpTransport implements Transport {
     return decoded(answer);
   }
 
-  /** A call with the client's credential, on a connection that shows its attestation. */
+  /** A call with the client's credential, on a connection that shows its certificate. */
   private async authorized(
     url: URL,
     init: { method: string; headers?: Record<string, string>; body?: string; timeoutMs: number; signal?: AbortSignal; peer: string },
     source: TokenSource,
   ): Promise<Answer> {
-    const attested = await source.attested();
-    const connection = this.acquire(attested);
+    const shown = await source.certificate();
+    const connection = this.acquire(shown);
     let kept = true;
     try {
       const send = async () => {
@@ -113,7 +113,7 @@ export class HttpTransport implements Transport {
               connection.socket = socket;
               connection.nonce = undefined;
             }
-            const sent = await source.headers(listenerOf(socket), attested, init.method, url.toString(), connection.nonce);
+            const sent = await source.headers(listenerOf(socket), shown, init.method, url.toString(), connection.nonce);
             proved = sent.dpop !== undefined;
             return sent;
           },
@@ -137,9 +137,9 @@ export class HttpTransport implements Transport {
     }
   }
 
-  /** An open connection showing `attested`, or a new one; those of an older attestation are closed. */
-  private acquire(attested: Attested | undefined): Connection {
-    const digest = attested?.digest ?? "";
+  /** An open connection showing `shown`, or a new one; those of an older certificate are closed. */
+  private acquire(shown: Certificate | undefined): Connection {
+    const digest = shown?.digest ?? "";
     for (const stale of this.idle.filter((connection) => connection.digest !== digest)) stale.agent.destroy();
     this.idle = this.idle.filter((connection) => connection.digest === digest);
     return (
@@ -148,7 +148,7 @@ export class HttpTransport implements Transport {
           keepAlive: true,
           maxSockets: 1,
           ...tlsOptionsOf(this.trust),
-          ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key.reveal() }),
+          ...(shown === undefined ? {} : { cert: shown.chain, key: shown.key.reveal() }),
         }),
         digest,
       }

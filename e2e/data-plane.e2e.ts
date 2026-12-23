@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { Client, type ClientOptions, Credentials, type EvaluateRequest, Refusal } from "../src";
+import { Client, type ClientOptions, Credential, type EvaluateRequest, Refusal } from "../src";
 
 interface Setup {
   http: string;
@@ -21,7 +21,6 @@ interface Setup {
   ca: string;
   certificate: string;
   key: string;
-  secretKeyFile: string;
 }
 
 function setup(): Setup {
@@ -51,14 +50,16 @@ async function refusalCode(call: Promise<unknown>): Promise<string> {
 }
 
 const world = setup();
-const options = (credentials?: Credentials): ClientOptions => ({
+const options = (credential?: Credential): ClientOptions => ({
   resource: world.resource,
-  credentials,
+  credential,
   caFile: world.ca,
   platformEndpoint: world.platform,
   expectIdentifier: true,
 });
-const certificate = () => Credentials.fromFiles({ cert: world.certificate, key: world.key });
+// The development volume's developer, `…/tenants/application/identity/developer`, whose certificate
+// the Identity Source `local` vouches for, read from the environment as an application reads it.
+const certificate = () => Credential.fromEnv({ PERMGUARD_CREDENTIAL_CERT: world.certificate, PERMGUARD_CREDENTIAL_KEY: world.key });
 
 // With a certificate, over both listeners: a DPoP-bound token on the TLS one, a certificate-bound
 // token on the mTLS one; a permit with its evidence, a deny, a batch, a refusal, a signed response
@@ -111,16 +112,17 @@ for (const [name, endpoint] of [
   });
 }
 
-test("an access key asks a real data plane over TLS, and never over mutual TLS", async () => {
-  const credentials = Credentials.fromSecretKeyFile(world.secretKeyFile);
-  const overTls = new Client(world.http, options(credentials));
-  const overMtls = new Client(world.grpc, options(credentials));
+test("a JWT, which shows no certificate, never reaches the data plane's mutual-TLS listener", async () => {
+  let asked = 0;
+  const jwt = Credential.fromJwtProvider(() => {
+    asked += 1;
+    return "e30.e30.c2ln";
+  });
+  const overMtls = new Client(world.grpc, options(jwt));
   try {
-    assert.equal((await overTls.evaluate(ask("alice"))).decision, true, "alice reads");
-    assert.equal((await overTls.evaluate(ask("bob"))).decision, false, "bob reads");
     assert.equal(await refusalCode(overMtls.evaluate(ask("alice"))), Refusal.TLS_CLIENT_CERTIFICATE_REQUIRED);
+    assert.equal(asked, 0, "refused before a token is asked");
   } finally {
-    overTls.close();
     overMtls.close();
   }
 });

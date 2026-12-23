@@ -34,7 +34,7 @@ export const KINDS: Readonly<Record<string, { naming: Naming; port?: number }>> 
   "infrastructure-host": { naming: "always" },
 };
 
-const PRINCIPALS = ["identity", "service-account"];
+const PRINCIPALS = ["identity", "workload"];
 /** The Planes a reference starts from: those that hold what a tenant owns. */
 const REFERENCED = ["authority-plane", "audit-plane", "inventory-plane", "control-plane", "data-plane"];
 
@@ -51,7 +51,7 @@ export class Identifier {
     readonly kind: string,
     /** A principal's tenant, or a tenant's application's. */
     readonly tenant: string | undefined,
-    /** A principal's: `identity` or `service-account`. */
+    /** A principal's: `identity`, a person, or `workload`, a tenant's automation (D35). */
     readonly principal: string | undefined,
     /** None for the kinds one per partition, but an Audit or Inventory Plane's successor. */
     readonly name: string | undefined,
@@ -79,7 +79,7 @@ export class Identifier {
       new Identifier(org, partition, region, kind, tenant, principal, name);
     if (kind === "authority-plane" && tail.length === 4) {
       refuse(tail[0] !== "tenants" || !isTenant(tail[1]), "a principal names its tenant: `tenants/{tenant}`");
-      refuse(!PRINCIPALS.includes(tail[2]), "a principal is `identity` or `service-account`");
+      refuse(!PRINCIPALS.includes(tail[2]), "a principal is `identity` or `workload`");
       refuse(!isName(tail[3]), "a principal's name is `[a-z0-9-]`, 1 to 63 characters, never `tenants`");
       return make(tail[1], tail[2], tail[3]);
     }
@@ -156,7 +156,7 @@ export class Prefix {
             } else {
               refuse(
                 !(tail.length === 2 || (tail.length === 3 && PRINCIPALS.includes(tail[2]))),
-                "a principal is `identity` or `service-account`, and nothing lies below one",
+                "a principal is `identity` or `workload`, and nothing lies below one",
               );
             }
           }

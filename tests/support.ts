@@ -43,8 +43,15 @@ import * as pb from "../src/internal/grpc/v1/generated/permguard/data/v1/pdp";
 export const DATA_PLANE = "permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01";
 export const ORDERS = "permguard://acme.com/global/eu-west-1/application/orders";
 export const ISSUER = "https://issuer.acme.test";
-export const ACCESS_KEY = "pgak_TESTKEY";
-export const SECRET_KEY = "pgsk_TESTSECRET";
+/** The Permguard ID a JWT of the test issuer maps to: a workload of the tenant `application` (D35). */
+export const BILLING = "permguard://acme.com/global/eu-west-1/authority-plane/tenants/application/workload/billing";
+const JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+
+/** A JWT as an issuer of an `oidc` source writes one; its signature is the Authority Plane's to check. */
+export function jwtOf(payload: object): string {
+  const encoded = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${encoded({ alg: "ES256", typ: "JWT", kid: "k1" })}.${encoded(payload)}.c2lnbmF0dXJl`;
+}
 
 /** A directory of the test's, with a CA and the certificates the tests use, each with its key (mode 600). */
 export class Pki {
@@ -190,8 +197,6 @@ export interface AuthorityQuirks {
   lifetime?: number;
   aud?: string;
   iss?: string;
-  /** Refuses a bearer ask `invalid_dpop_proof`, as under `regulated`. */
-  bindsEveryToken?: boolean;
   /** Binds a token to another certificate than the one shown. */
   wrongConfirmation?: boolean;
 }
@@ -199,7 +204,8 @@ export interface AuthorityQuirks {
 /** One token the Authority Plane issued: what it was asked with and what it carries. */
 export interface IssuedToken {
   clientId?: string;
-  accessKey?: string;
+  /** The JWT presented as a client assertion, when one was. */
+  assertion?: string;
   certificate?: string;
   proof: boolean;
   tokenType: string;
@@ -207,28 +213,33 @@ export interface IssuedToken {
 }
 
 /**
- * The token endpoint, as `req1-iam-community.md` Exchange it for a token says: an access key by
- * `Authorization: Basic`, or the certificate the handshake proved with its identifier as
- * `client_id`; with a DPoP proof, signed again with its nonce, a `DPoP` token bound to the proof's
- * key, else a certificate's `Bearer` token bound to the certificate, or an access key's bearer.
+ * The token endpoint, as `req1-iam-community.md` Exchange a credential for a token and Present the
+ * JWT at `/token` say: the certificate the handshake proved with its identifier as `client_id`, or
+ * a JWT as a client assertion alone, which needs a DPoP proof and is admitted once; with a DPoP
+ * proof, signed again with its nonce, a `DPoP` token bound to the proof's key, else a certificate's
+ * `Bearer` token bound to the certificate.
  */
 export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Promise<{ url: string; issued: IssuedToken[]; close: () => Promise<void> }> {
   const issued: IssuedToken[] = [];
+  // The JWTs admitted: one presented again is refused, as a spent JWT is.
+  const spent = new Set<string>();
   const signer = generateKeyPairSync("ed25519").privateKey;
   const nonce = randomBytes(8).toString("hex");
   const server = await serve(pki, pki.issue(`authority-${randomBytes(4).toString("hex")}`, "DNS:localhost", { usage: "serverAuth" }), "ask", (request, body, response) => {
     const form = new URLSearchParams(body);
     const url = `${server.url}/authority/v1/token`;
-    const basic = /^Basic (.+)$/.exec(request.headers.authorization ?? "");
     const peer = (request.socket as TLSSocket).getPeerCertificate();
     const shown = peer && peer.raw ? peer : undefined;
+    const assertion = form.get("client_assertion") ?? undefined;
     let sub: string;
-    let accessKey: string | undefined;
-    if (basic) {
-      const [key, secret] = Buffer.from(basic[1], "base64").toString().split(":");
-      if (key !== ACCESS_KEY || secret !== SECRET_KEY) return json(response, 401, { error: "invalid_client" });
-      sub = "permguard://acme.com/global/eu-west-1/authority-plane/tenants/application/service-account/billing";
-      accessKey = key;
+    if (assertion !== undefined) {
+      // A client assertion alone authenticates the client: no certificate, no client_id, no other credential.
+      if (form.get("client_assertion_type") !== JWT_BEARER || shown !== undefined || form.has("client_id") || request.headers.authorization) {
+        return json(response, 400, { error: "invalid_request" });
+      }
+      if (request.headers.dpop === undefined) return json(response, 400, { error: "invalid_dpop_proof", error_description: "a JWT's token is bound to the caller's key" });
+      if (spent.has(assertion)) return json(response, 401, { error: "invalid_client" });
+      sub = BILLING;
     } else if (shown !== undefined && form.get("client_id")) {
       // Step 4: the SAN URI is the `client_id`, which becomes `sub`.
       if (!(shown.subjectaltname ?? "").split(", ").includes(`URI:${form.get("client_id")}`)) return json(response, 401, { error: "invalid_client" });
@@ -245,11 +256,10 @@ export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Pr
         return json(response, 400, { error: "invalid_dpop_proof", error_description: checked.refused });
       }
       cnf = { jkt: checked.jkt };
-    } else if (shown !== undefined && !basic) {
+    } else if (shown !== undefined) {
       cnf = { "x5t#S256": quirks.wrongConfirmation ? "not-the-certificate" : x5tOf(shown.raw) };
-    } else if (quirks.bindsEveryToken) {
-      return json(response, 400, { error: "invalid_dpop_proof", error_description: "an access key's token is bound to a key: send a DPoP proof" });
     }
+    if (assertion !== undefined) spent.add(assertion);
     const now = Math.floor(Date.now() / 1000);
     const lifetime = quirks.lifetime ?? 600;
     const payload = {
@@ -267,7 +277,7 @@ export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Pr
     const input = `${head}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;
     const token = `${input}.${sign(null, Buffer.from(input), signer).toString("base64url")}`;
     const tokenType = cnf?.jkt !== undefined ? "DPoP" : "Bearer";
-    issued.push({ clientId: form.get("client_id") ?? undefined, accessKey, certificate: shown && x5tOf(shown.raw), proof: proof !== undefined, tokenType, token });
+    issued.push({ clientId: form.get("client_id") ?? undefined, assertion, certificate: shown && x5tOf(shown.raw), proof: proof !== undefined, tokenType, token });
     json(response, 200, { access_token: token, token_type: tokenType, expires_in: lifetime, scope: "decision.evaluate", authorization_details: payload.authorization_details }, proof === undefined ? {} : { "DPoP-Nonce": nonce });
   });
   return { url: server.url, issued, close: server.close };
@@ -276,7 +286,7 @@ export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Pr
 /** One call a data plane admitted: how its token travelled, and the certificate the connection showed. */
 export interface Admitted {
   scheme: string;
-  profile: "bearer" | "dpop" | "certificate";
+  profile: "dpop" | "certificate";
   certificate?: string;
   token: string;
   /** Whether it took a nonce retry. */
@@ -285,8 +295,8 @@ export interface Admitted {
 
 /**
  * A data plane's HTTP listener, TLS or mTLS, checking a call's token as What a Plane checks and
- * Accept or refuse say: on TLS a `DPoP` token with its proof and the replica's nonce, or an access
- * key's bearer; on mTLS a `Bearer` token bound to the certificate the connection shows.
+ * Accept or refuse say: on TLS a `DPoP` token with its proof and the replica's nonce; on mTLS a
+ * `Bearer` token bound to the certificate the connection shows.
  */
 export async function dataPlane(pki: Pki, mode: "tls" | "mtls", certificate = pki.issue(`dp-${randomBytes(4).toString("hex")}`, `DNS:localhost,URI:${DATA_PLANE}`, { usage: "serverAuth" })) {
   const admitted: Admitted[] = [];
@@ -332,10 +342,6 @@ export function checkCall(call: {
     if (scheme !== "Bearer" || call.proof !== undefined || cnf?.["x5t#S256"] === undefined) return { refused: "an mTLS listener takes a certificate's token" };
     if (call.peer === undefined || cnf["x5t#S256"] !== x5tOf(call.peer)) return { refused: "x5t" };
     return { scheme, profile: "certificate", certificate: x5tOf(call.peer), token };
-  }
-  if (scheme === "Bearer") {
-    if (cnf !== undefined || call.proof !== undefined) return { refused: "a bound token is never a bearer" };
-    return { scheme, profile: "bearer", token };
   }
   if (scheme !== "DPoP" || cnf?.jkt === undefined || call.proof === undefined) return { refused: "a DPoP token travels with its proof" };
   const checked = checkProof(call.proof, { method: call.method, url: call.url, token, nonce: call.nonce });

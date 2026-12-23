@@ -6,7 +6,7 @@ import { GrpcTransport as ProtobufGrpcTransport } from "@protobuf-ts/grpc-transp
 import { RpcError, type RpcMetadata, type UnaryCall } from "@protobuf-ts/runtime-rpc";
 import { isIP } from "node:net";
 import * as tls from "node:tls";
-import type { Attested, Listener } from "./credentials";
+import type { Certificate, Listener } from "./credential";
 import { Refusal } from "./errors";
 import { PolicyDecisionPointClient } from "./internal/grpc/v1/generated/permguard/data/v1/pdp.client";
 import { GetConfigurationRequest } from "./internal/grpc/v1/generated/permguard/data/v1/pdp";
@@ -21,14 +21,14 @@ const DPOP_NONCE = "dpop-nonce";
 const SERVICE = "permguard.data.v1.PolicyDecisionPoint";
 
 /**
- * A gRPC channel showing one attestation, with what it learnt: the listener's profile and the
+ * A gRPC channel showing one certificate, with what it learnt: the listener's profile and the
  * DPoP nonce its replica gave it. A rotated certificate opens a new channel, so a certificate, its
  * token and the connection that shows them rotate together (SEC-020).
  */
 interface Channel {
   transport: ProtobufGrpcTransport;
   client: PolicyDecisionPointClient;
-  /** The digest of the attestation it shows; empty for none. */
+  /** The digest of the certificate it shows; empty for none. */
   digest: string;
   listener?: Promise<Listener>;
   nonce?: string;
@@ -87,18 +87,18 @@ export class GrpcTransport implements Transport {
     refuseAborted(options.signal);
     const deadline = Date.now() + options.timeoutMs;
     try {
-      const attested = await this.source?.attested();
-      const channel = this.channelFor(attested);
+      const shown = await this.source?.certificate();
+      const channel = this.channelFor(shown);
       for (let attempt = 0; ; attempt += 1) {
         const meta: RpcMetadata = {};
         if (this.source !== undefined) {
           // A failed probe is tried again by the next call.
-          channel.listener ??= probe(this.endpoint, attested, this.trust, options.timeoutMs).catch((error: unknown) => {
+          channel.listener ??= probe(this.endpoint, shown, this.trust, options.timeoutMs).catch((error: unknown) => {
             channel.listener = undefined;
             throw error;
           });
           const htu = grpcUrl(this.endpoint, `/${SERVICE}/${method}`);
-          Object.assign(meta, await this.source.headers(await channel.listener, attested, "POST", htu, channel.nonce));
+          Object.assign(meta, await this.source.headers(await channel.listener, shown, "POST", htu, channel.nonce));
         }
         const timeout = deadline - Date.now();
         if (timeout <= 0) throw new Refusal(Refusal.UNAVAILABLE, Refusal.TIMEOUT, `the data plane did not answer within ${options.timeoutMs}ms`);
@@ -122,16 +122,16 @@ export class GrpcTransport implements Transport {
     }
   }
 
-  /** The channel showing `attested`; a new one, the old one closed, when the attestation changed. */
-  private channelFor(attested: Attested | undefined): Channel {
-    const digest = attested?.digest ?? "";
+  /** The channel showing `shown`; a new one, the old one closed, when the certificate changed. */
+  private channelFor(shown: Certificate | undefined): Channel {
+    const digest = shown?.digest ?? "";
     if (this.channel?.digest === digest) return this.channel;
     this.channel?.transport.close();
     const credentials = this.secure
       ? ChannelCredentials.createSsl(
           this.trust.ca === undefined ? null : Buffer.from(this.trust.ca as string),
-          attested === undefined ? null : Buffer.from(attested.key.reveal()),
-          attested === undefined ? null : Buffer.from(attested.chain),
+          shown === undefined ? null : Buffer.from(shown.key.reveal()),
+          shown === undefined ? null : Buffer.from(shown.chain),
           this.trust.checkServerIdentity === undefined ? {} : { checkServerIdentity: this.trust.checkServerIdentity },
         )
       : ChannelCredentials.createInsecure();
@@ -146,10 +146,10 @@ export class GrpcTransport implements Transport {
 
 /**
  * The listener's profile, from a handshake of the client's own to the same address showing the
- * same attestation: the gRPC library does the channel's TLS itself, and a listener that asks for a
+ * same certificate: the gRPC library does the channel's TLS itself, and a listener that asks for a
  * client certificate runs mTLS.
  */
-function probe(endpoint: URL, attested: Attested | undefined, trust: ServerTrust, timeoutMs: number): Promise<Listener> {
+function probe(endpoint: URL, shown: Certificate | undefined, trust: ServerTrust, timeoutMs: number): Promise<Listener> {
   return new Promise((resolve, reject) => {
     const socket = tls.connect(
       {
@@ -158,7 +158,7 @@ function probe(endpoint: URL, attested: Attested | undefined, trust: ServerTrust
         servername: isIP(endpoint.hostname) ? undefined : endpoint.hostname,
         ALPNProtocols: ["h2"],
         ...tlsOptionsOf(trust),
-        ...(attested === undefined ? {} : { cert: attested.chain, key: attested.key.reveal() }),
+        ...(shown === undefined ? {} : { cert: shown.chain, key: shown.key.reveal() }),
         timeout: timeoutMs,
       },
       () => {

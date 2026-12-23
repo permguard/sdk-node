@@ -5,15 +5,16 @@
 # Starts the Permguard this SDK pins (PERMGUARD_CONTRACT) as one all-in-one process on loopback, in
 # its development configuration with the data plane's listeners on TLS: HTTP on 7443 with plain
 # TLS, where a certificate's token travels with a DPoP proof, and gRPC on 7444 with mutual TLS
-# (`client_auth: attestation`), where it is bound to the certificate. Nothing is decided without a
+# (`client_auth: credential`), where it is bound to the certificate. Nothing is decided without a
 # token: the development grant of `decision.evaluate` to everybody is taken out.
 #
 # It publishes a ledger `e2e/policies` of the tenant `application` that permits `User:alice` to
-# `read` and nothing else, as the development people of the local authority, `administrator` and
-# `developer`, and makes a service account `sdk` of the tenant `application` with an access key
-# and `evaluator` on the data plane. It waits until the data plane decides with the ledger, writes
-# what the end-to-end tests need to `e2e.json` in the directory it works in, and prints that
-# directory; `scripts/e2e-server.sh stop <directory>` stops the server.
+# `read` and nothing else, as the development people the Identity Source `local` proves,
+# `administrator` of the tenant `administration` and `developer` of the tenant `application`, each
+# with its certificate as its credential, with the CLI's `authority identities permissions attach`.
+# It waits until the data plane decides with the ledger, writes what the end-to-end tests need to
+# `e2e.json` in the directory it works in, and prints that directory; `scripts/e2e-server.sh stop
+# <directory>` stops the server.
 #
 # The binaries are the release PERMGUARD_CONTRACT names, downloaded, or those in E2E_BIN_DIR,
 # built from the commit it names; E2E_CONFIG names that commit's
@@ -78,11 +79,11 @@ def listeners(text, plane, port, http, grpc):
     return text.replace(block, "    http:\n      enabled: true\n%s    grpc:\n      enabled: true\n%s" % (http, grpc))
 def listener(port, cert, client_auth=""):
     return ('      addr: 127.0.0.1:%d\n      public_url: "https://localhost:%d"\n      tls:\n        cert: tls/%s.pem\n        key: tls/%s.key\n%s'
-            % (port, port, cert, cert, "        client_auth: attestation\n" if client_auth else ""))
+            % (port, port, cert, cert, "        client_auth: credential\n" if client_auth else ""))
 cp, dp = 6443 + offset, 7443 + offset
-# Each Plane serves its own attestation, which the CLI proves by its URI SAN.
+# Each Plane serves its own credential, which the CLI proves by its URI SAN.
 text = listeners(text, "controlPlane", cp, listener(cp, "control-plane"), listener(cp, "control-plane"))
-text = listeners(text, "dataPlane", dp, listener(dp, "data-plane"), listener(dp + 1, "data-plane", "attestation"))
+text = listeners(text, "dataPlane", dp, listener(dp, "data-plane"), listener(dp + 1, "data-plane", "credential"))
 open(target, "w").write(text)
 PY
 
@@ -109,19 +110,13 @@ pg() {
   local who="$1"
   shift
   HOME="$work/home" "$bin/permguard" --platform "$local_id/platform-plane" --platform-endpoint "$platform" \
-    --platform-anchor "$tls/ca.pem" --tls-ca-file "$tls/ca.pem" --tls-cert-file "$tls/$who.pem" --tls-key-file "$tls/$who.key" "$@"
+    --platform-anchor "$tls/ca.pem" --tls-ca-file "$tls/ca.pem" --credential-cert "$tls/$who.pem" --credential-key "$tls/$who.key" "$@"
 }
 
-# A service account of the tenant `application` that may ask the data plane, with its access key.
-pg administrator authority service-accounts create sdk --tenant application > /dev/null
-pg administrator authority keys create sdk --tenant application --secret-out "$work/sdk-access" > /dev/null
-pg administrator authority rights set "$local_id/authority-plane/tenants/application/service-account/sdk" \
-  --resource "$local_id/data-plane/local" --scope "evaluator@plane/data/tenant/application/profile/native/*" > /dev/null
-
-# The administrator may create zones, a change of its own rights that revokes its tokens, so it
-# comes after its other changes; the developer holds every zone role of the tenant `application`.
-pg administrator authority rights set "$local_id/authority-plane/tenants/administration/identity/administrator" \
-  --resource "$local_id/control-plane/local" --scope "zone-manager@plane/control/*" > /dev/null
+# The administrator may create zones, a permission attached to its own identity, which revokes its
+# tokens; the developer holds every zone permission of the tenant `application`.
+pg administrator authority identities permissions attach administrator --tenant administration \
+  --resource "$local_id/control-plane/local" --permission "zone-manager@plane/control/*" > /dev/null
 pg administrator "${control[@]}" zones create e2e > /dev/null
 pg developer "${control[@]}" ledgers create policies --zone e2e > /dev/null
 pg developer -w "$work/ws" init policies --language cedar > /dev/null
@@ -155,8 +150,7 @@ for _ in $(seq 1 120); do
   "resource": "$local_id/data-plane/local",
   "ca": "$tls/ca.pem",
   "certificate": "$tls/developer.pem",
-  "key": "$tls/developer.key",
-  "secretKeyFile": "$work/sdk-access"
+  "key": "$tls/developer.key"
 }
 JSON
     echo "$work"
