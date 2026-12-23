@@ -220,7 +220,7 @@ It never takes the destination from what a server says, and it never sends a tok
 | Certificate | `PERMGUARD_CREDENTIAL_CERT`, `PERMGUARD_CREDENTIAL_KEY`; `PERMGUARD_CREDENTIAL_CHAIN`, intermediates | `Credential.fromFiles({ cert, key, chain })`                           |
 | SPIFFE      | `PERMGUARD_CREDENTIAL_SPIFFE_SOCKET`; `PERMGUARD_CREDENTIAL_SPIFFE_ID` when it gives several SVIDs   | `Credential.fromSpiffe({ socket, spiffeId })`                          |
 | JWT         | `PERMGUARD_CREDENTIAL_JWT_FILE`: a JWT of an `oidc` Identity Source, read again for each token       | `Credential.fromJwtFile(path)`, `Credential.fromJwtProvider(provider)` |
-| Token       | none: a token given with the key it is bound to, never renewed                                       | `Credential.fromToken(token, { key, cert })`                           |
+| Token       | none: a token given with the key it is bound to, never renewed                                       | `Credential.fromToken(token, { key })`, `({ cert })`                   |
 
 `Credential.fromEnv()` takes the one credential the environment names; none, or more than one, is refused with code `usage`, naming the variables.
 These are the variables every Permguard SDK, the CLI and a Host read for a credential.
@@ -228,6 +228,7 @@ These are the variables every Permguard SDK, the CLI and a Host read for a crede
 A private key or a JWT file is read only as the Permguard CLI reads its own: the reader's own file, named, not linked to, that nobody else may read (`chmod 600`), or a file root owns that its group may only read (`chmod 440`), as an orchestrator mounts a secret; any other is refused, and the refusal says which `chmod` to run.
 On Windows the owner-only rule is the file's access list: the Java and .NET SDKs refuse a file whose access list lets anybody but its owner, SYSTEM and the Administrators read it; the Go, Node, Python and Rust SDKs, whose standard libraries read no access list, do not check it there, and the deployment keeps the file its owner's.
 A credential that exchanges at the token endpoint, a certificate, an SVID or a JWT, also needs the Platform Plane's address, `PERMGUARD_PLATFORM_ENDPOINT`, or the client's `platformEndpoint`: the SDK reads there the Authority Plane's address and the issuer its tokens carry, once at start and again every five minutes; without it, the first token asked is refused `usage`, naming both.
+Of the Platform Plane's document the SDK checks what the specification asks a client, the same in every Permguard SDK: its `version`, 1, and the Authority Plane's `url`, an `https://` address, and `issuer`; it ignores every other member, and the address and issuer read apply at once.
 The certificate and its key are read when the credential is made, so a missing or wrong file is refused at start, and again whenever they change; an SVID is read again at half its validity.
 While what is read holds no certificate and its key, as halfway through a replacement, the certificate held serves until it expires.
 
@@ -251,7 +252,19 @@ A JWT is presented at the token endpoint as a client assertion with a DPoP proof
 A rotated certificate gets its own token and its own connections, so a certificate, its token and the connection that shows them rotate together.
 A token the Authority Plane issues for another destination, by another issuer or bound to another key than the one asked is never sent: the call is refused with code `unauthenticated`.
 
-`Credential.fromToken(token, { key })` sends a `DPoP` token you got elsewhere, `key` the file of the private key its `cnf.jkt` names, with a proof of each request; `Credential.fromToken(token, { cert, key })` sends a certificate-bound one beside its certificate, toward listeners that ask for one.
+`Credential.fromToken(token, { key })` sends a `DPoP` token you got elsewhere, `key` the `ProofKey` its `cnf.jkt` names, with a proof of each request; `Credential.fromToken(token, { cert })` sends a certificate-bound one beside `cert`, the `Certificate` with its key, toward listeners that ask for one.
+Both are objects in memory, never a file's path: where a key comes from, a file, a vault or a hardware module, is yours, and `ProofKey.fromPem(pem)` and `Certificate.fromPem(chain, key)` read a PEM you hold:
+
+```typescript
+import { readFileSync } from "node:fs";
+import { Certificate, Credential, ProofKey } from "@permguard/permguard";
+
+const byKey = Credential.fromToken(token, { key: ProofKey.fromPem(readFileSync("given.key")) });
+const byCertificate = Credential.fromToken(token, {
+  cert: Certificate.fromPem(readFileSync("orders.pem", "utf8"), readFileSync("orders.key", "utf8")),
+});
+```
+
 A token given is never renewed: it is refused `usage` when it is given unless it is an access token (`typ` `at+jwt`) bound to the key given, with an `exp` and an `aud`, a string or an array of one.
 Before anything is sent, one for another `resource` is refused `usage`, a certificate-bound one toward a TLS listener `usage`, and an expired one `unauthenticated`: no token travels without its key.
 A credential travels only over TLS: a client with one is refused on `http://` and `grpc://`.

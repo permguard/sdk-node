@@ -66,13 +66,13 @@ function privateFile(name: string, content: string, mode = 0o600): string {
   return path;
 }
 
-/** A DPoP token given with the file of its key, for the data plane unless `claims` say otherwise. */
+/** A DPoP token given with its proof key, read from its PEM as a caller does, for the data plane unless `claims` say otherwise. */
 function given(extra: object = {}) {
   const pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-  const key = privateFile("given.key", pem);
-  const jkt = ProofKey.of(createPrivateKey(pem)).jkt;
+  const key = ProofKey.fromPem(pem);
+  const jkt = key.jkt;
   const token = accessToken({ aud: DATA_PLANE, exp: Math.floor(Date.now() / 1000) + 600, cnf: { jkt }, ...extra });
-  return { token, key, jkt, credential: Credential.fromToken(token, { key }) };
+  return { token, key, pem, jkt, credential: Credential.fromToken(token, { key }) };
 }
 
 async function refusal(call: Promise<unknown>): Promise<Refusal> {
@@ -232,8 +232,6 @@ test("a private key or a JWT others can read is refused, as the CLI refuses it (
   const linked = pki.path(`linked-${(files += 1)}.jwt`);
   symlinkSync(privateFile("billing.jwt", jwtOf({ sub: "pipeline/billing" })), linked);
   usage(() => Credential.fromJwtFile(linked), "is a link: name the file itself");
-  const { token } = given();
-  usage(() => Credential.fromToken(token, { key: open }), "chmod 600");
 });
 
 test("no secret is ever printed: a credential, a token and a client holding one show none", async () => {
@@ -398,7 +396,7 @@ test("a DPoP token given is sent with a proof of its key, never asked again nor 
 test("a certificate-bound token given is sent beside its certificate, to listeners that ask for one only", async () => {
   const shown = Certificate.fromPem(pki.read("orders.pem"), pki.read("orders.key"));
   const token = accessToken({ aud: DATA_PLANE, exp: Math.floor(Date.now() / 1000) + 600, cnf: { "x5t#S256": shown.x5t } });
-  const credential = Credential.fromToken(token, { cert: orders.cert, key: orders.key });
+  const credential = Credential.fromToken(token, { cert: shown });
   const mtlsPlane = await dataPlane(pki, "mtls");
   const tlsPlane = await dataPlane(pki, "tls");
   try {
@@ -422,6 +420,30 @@ test("a certificate-bound token given is sent beside its certificate, to listene
   }
 });
 
+test("a token given takes its key or its certificate as objects, exactly one; reading a PEM is the caller's (D-G6-4)", async () => {
+  const { token, key, pem } = given();
+  const certificate = Certificate.fromPem(pki.read("orders.pem"), pki.read("orders.key"));
+  const one = "a token given comes with the one key it is bound to: { key: ProofKey } for a DPoP token, or { cert: Certificate }";
+  const loose = Credential.fromToken as (token: string, bound: unknown) => Credential;
+  usage(() => loose(token, {}), one);
+  usage(() => loose(token, undefined), one);
+  usage(() => loose(token, { key, cert: certificate }), one);
+  usage(() => loose(token, { key: pki.path("orders.key") }), "key is the ProofKey a DPoP token is bound to: ProofKey.fromPem reads one");
+  usage(() => loose(token, { cert: orders.cert }), "cert is the Certificate a certificate-bound token is bound to: Certificate.fromPem reads one");
+  usage(() => ProofKey.fromPem("-----BEGIN PRIVATE KEY-----\nnone\n-----END PRIVATE KEY-----\n"), "the proof key: not an unencrypted PEM private key");
+  assert.equal(ProofKey.fromPem(pem).jkt, key.jkt);
+  assert.equal(ProofKey.fromPem(pki.read("orders.key")).jkt, certificate.proofKey.jkt);
+  const plane = await dataPlane(pki, "tls");
+  const client = new Client(plane.url, { resource: DATA_PLANE, credential: Credential.fromToken(token, { key }), caFile: pki.caFile });
+  try {
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.deepEqual(plane.admitted.map((call) => [call.scheme, call.token]), [["DPoP", token]]);
+  } finally {
+    client.close();
+    await plane.close();
+  }
+});
+
 test("a token given is refused unless it is an access token bound to the key given, for the resource, not expired (SEC-004)", async () => {
   const { key, jkt } = given();
   const later = Math.floor(Date.now() / 1000) + 600;
@@ -431,7 +453,8 @@ test("a token given is refused unless it is an access token bound to the key giv
   // A bearer is never given: every token is bound to a key.
   usage(() => Credential.fromToken(accessToken({ aud: DATA_PLANE, exp: later }), { key }), "not bound to the key given");
   usage(() => Credential.fromToken(accessToken({ aud: DATA_PLANE, exp: later, cnf: { jkt: "another" } }), { key }), "not bound to the key given");
-  usage(() => Credential.fromToken(accessToken({ aud: DATA_PLANE, exp: later, cnf: { jkt } }), { cert: orders.cert, key: orders.key }), "not bound");
+  const certificate = Certificate.fromPem(pki.read("orders.pem"), pki.read("orders.key"));
+  usage(() => Credential.fromToken(accessToken({ aud: DATA_PLANE, exp: later, cnf: { jkt } }), { cert: certificate }), "not bound");
   // RFC 7519: `aud` is a string or an array; a token given is for one Plane, named when it is given.
   const noAudience = "the token given names no `aud`, the one Plane it is for: a string, or an array of one";
   for (const aud of [undefined, [DATA_PLANE, BILLING], 7, ""]) {
@@ -711,10 +734,10 @@ test("without a CA file, an authority the operating system's store holds is trus
   skip: process.platform === "darwin" || process.platform === "win32" ? "the system store is the keychain or the certificate store here, which a test does not change" : false,
 }, async () => {
   const plane = await dataPlane(pki, "tls");
-  const { token, key } = given();
+  const { token, pem } = given();
   // A process of its own: Node reads the system store once, from the paths the environment gives.
-  const script = `const { Client, Credential } = require(${JSON.stringify(join(__dirname, "..", "src"))});
-    const client = new Client(${JSON.stringify(plane.url)}, { resource: ${JSON.stringify(DATA_PLANE)}, credential: Credential.fromToken(${JSON.stringify(token)}, { key: ${JSON.stringify(key)} }) });
+  const script = `const { Client, Credential, ProofKey } = require(${JSON.stringify(join(__dirname, "..", "src"))});
+    const client = new Client(${JSON.stringify(plane.url)}, { resource: ${JSON.stringify(DATA_PLANE)}, credential: Credential.fromToken(${JSON.stringify(token)}, { key: ProofKey.fromPem(${JSON.stringify(pem)}) }) });
     client.evaluate(${JSON.stringify(ask)}).then((answer) => { console.log(String(answer.decision)); client.close(); }, (error) => { console.error(error); process.exit(1); });`;
   try {
     const { stdout } = await promisify(execFile)(process.execPath, ["--require", "ts-node/register", "-e", script], {
@@ -831,31 +854,48 @@ test("a certificate holds exactly one URI SAN, and the key of its certificate", 
   usage(() => Credential.fromFiles({ cert: orders.cert, key: twice.key }), "the key is not the key of the certificate");
 });
 
-test("the Platform Plane's document names the Authority Plane of its own org and partition", () => {
+test("the Platform Plane's document is checked as the specification asks a client: its version, the Authority Plane's url and issuer (D-G6-5)", () => {
   const url = "https://ap.acme.test:8443";
-  assert.deepEqual(authorityOf(platformDocument(url)), {
-    identifier: "permguard://acme.com/global/eu-west-1/authority-plane",
-    url,
-    issuer: "https://issuer.acme.test",
-  });
+  const authority = { url, issuer: "https://issuer.acme.test" };
+  // Every other member is a Host's, or unknown, and is ignored: the Platform Plane's identifier, the
+  // org and partition, the Authority Plane's identifier, the Audit and Inventory Planes, the
+  // infrastructure's sources and the digest.
   for (const document of [
-    { ...(platformDocument(url) as object), version: 2 },
-    platformDocument("http://ap.acme.test:8443"),
-    platformDocument(url, "permguard://acme.org/global/eu-west-1/authority-plane"),
-    platformDocument(url, "permguard://acme.com/global/eu-west-1/control-plane/billing"),
+    platformDocument(url),
+    { version: 1, authority },
+    {
+      version: 1,
+      platform: "permguard://acme.com/global/eu-west-1/audit-plane",
+      org: "acme.org",
+      partition: "not-a-partition",
+      infrastructure: { sources: [] },
+      authority: { identifier: "not an identifier", ...authority },
+      audit: { identifier: 7, url: "http://audit", history: "none" },
+      digest: "sha256:not-the-digest",
+      later: { added: "by a later minor version" },
+    },
   ]) {
-    assert.throws(() => authorityOf(document), (error: unknown) => error instanceof Refusal && error.code === "malformed_response");
+    assert.deepEqual(authorityOf(document), { url, issuer: "https://issuer.acme.test" });
+  }
+  for (const [document, says] of [
+    [{ authority }, "not a document of version 1"],
+    [{ version: 2, authority }, "not a document of version 1"],
+    [{ version: 1 }, "it names no Authority Plane"],
+    [{ version: 1, authority: { ...authority, url: "http://ap.acme.test:8443" } }, "is not https://"],
+    [{ version: 1, authority: { ...authority, url: "not a url" } }, "is not https://"],
+    [{ version: 1, authority: { url } }, "issuer is missing"],
+    [{ version: 1, authority: { ...authority, issuer: "" } }, "issuer is missing"],
+  ] as const) {
+    assert.throws(
+      () => authorityOf(document),
+      (error: unknown) =>
+        error instanceof Refusal && error.errorClass === "unavailable" && error.code === "malformed_response" && error.message.includes(says),
+    );
   }
 });
 
 test("the Platform Plane's document carries its infrastructure's sources, which the client reads past, and a member it does not know is ignored", async () => {
   const url = "https://ap.acme.test:8443";
-  const document = {
-    ...(platformDocument(url) as object),
-    infrastructure: { sources: [{ name: "local", kind: "x509" }, { name: "mesh", kind: "spiffe" }] },
-    later: { added: "by a later minor version" },
-  };
-  assert.deepEqual(authorityOf(document), { identifier: "permguard://acme.com/global/eu-west-1/authority-plane", url, issuer: "https://issuer.acme.test" });
   // The Platform Plane of the tests serves `infrastructure.sources`, as Permguard's does: a token is asked and the call made.
   assert.deepEqual((platformDocument(url) as { infrastructure: unknown }).infrastructure, { sources: [{ name: "local", kind: "x509" }] });
   const world = await platform();

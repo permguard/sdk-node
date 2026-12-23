@@ -15,7 +15,7 @@
 // | Certificate | `fromFiles({ cert, key, chain })`                | `CERT`, `KEY`, `CHAIN`             | exchanged with the certificate       |
 // | SPIFFE      | `fromSpiffe({ socket, spiffeId })`               | `SPIFFE_SOCKET`, `SPIFFE_ID`       | exchanged with the X.509-SVID        |
 // | JWT         | `fromJwtFile(path)`, `fromJwtProvider(provider)` | `JWT_FILE`                         | exchanged as a client assertion      |
-// | Token given | `fromToken(token, { key, cert })`                | none                               | itself until it expires, not renewed |
+// | Token given | `fromToken(token, { key })`, `({ cert })`        | none                               | itself until it expires, not renewed |
 //
 // A package outside the SDK adds a credential of its own by implementing `Credential`, and may
 // exchange at the Authority Plane through `request.endpoint`. Nothing here prints, traces or logs a
@@ -213,38 +213,28 @@ export const Credential = {
   },
 
   /**
-   * A token got elsewhere, given with the key it is bound to and never renewed: a `DPoP` token and,
-   * at `key`, the private key its `cnf.jkt` names; or a certificate-bound one, its certificate at
-   * `cert` and that certificate's key at `key`. Every file is PEM, the key's readable by its owner only.
+   * A token got elsewhere, given with the key it is bound to and never renewed: a `DPoP` token with
+   * `key`, the `ProofKey` its `cnf.jkt` names; or a certificate-bound one with `cert`, the
+   * `Certificate`, with its key, its `cnf.x5t#S256` names. Exactly one of the two; reading them from a
+   * file, a vault or a hardware module is the caller's, through `ProofKey.fromPem` and `Certificate.fromPem`.
    */
-  fromToken(token: string, options: { key: string; cert?: string }): Credential {
+  fromToken(token: string, bound: { key: ProofKey; cert?: undefined } | { cert: Certificate; key?: undefined }): Credential {
+    const { key, cert } = (bound ?? {}) as { key?: unknown; cert?: unknown };
+    if ((key === undefined) === (cert === undefined)) {
+      throw usage("a token given comes with the one key it is bound to: { key: ProofKey } for a DPoP token, or { cert: Certificate } for a certificate-bound one");
+    }
+    if (key !== undefined && !(key instanceof ProofKey)) throw usage("key is the ProofKey a DPoP token is bound to: ProofKey.fromPem reads one");
+    if (cert !== undefined && !(cert instanceof Certificate)) {
+      throw usage("cert is the Certificate a certificate-bound token is bound to: Certificate.fromPem reads one");
+    }
     if (!/^[\x21-\x7e]+$/.test(token)) throw usage("a token is one printable word");
     if (headerOf(token)?.typ !== "at+jwt") throw usage("the token given is not an access token, a JWT of `typ` at+jwt");
     const claims = claimsOf(token)!;
     if (typeof claims.exp !== "number") throw usage("the token given names no `exp`");
     const audience = audienceOf(claims);
-    const keyPem = readPrivate(options.key, "the private key").toString("utf8");
-    let certificate: Certificate | undefined;
-    let proofKey: ProofKey;
-    let confirmation: Record<string, string>;
-    if (options.cert) {
-      let chain: string;
-      try {
-        chain = readFileSync(options.cert, "utf8");
-      } catch (error) {
-        throw usage(`the certificate file ${options.cert}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      certificate = certificateOf(chain, keyPem, options.cert);
-      proofKey = certificate.proofKey;
-      confirmation = { "x5t#S256": certificate.x5t };
-    } else {
-      try {
-        proofKey = ProofKey.of(createPrivateKey(keyPem));
-      } catch (error) {
-        throw usage(`the private key ${options.key}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      confirmation = { jkt: proofKey.jkt };
-    }
+    const certificate = cert instanceof Certificate ? cert : undefined;
+    const proofKey = certificate?.proofKey ?? (key as ProofKey);
+    const confirmation: Record<string, string> = certificate === undefined ? { jkt: proofKey.jkt } : { "x5t#S256": certificate.x5t };
     if (JSON.stringify(claims.cnf) !== JSON.stringify(confirmation)) {
       throw usage(
         "the token given is not bound to the key given: a DPoP token comes with the key its `cnf.jkt` names, " +

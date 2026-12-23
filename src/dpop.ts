@@ -21,6 +21,7 @@
 
 import {
   createHash,
+  createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
   type JsonWebKey,
@@ -29,6 +30,7 @@ import {
   sign,
   constants,
 } from "node:crypto";
+import { Refusal } from "./errors";
 
 /** The key a proof is signed with, and the thumbprint a token bound to it names (`cnf.jkt`). */
 export class ProofKey {
@@ -60,6 +62,24 @@ export class ProofKey {
         throw new TypeError(
           `a proof is signed with an EC P-256 or P-384, Ed25519 or RSA key, not ${key.asymmetricKeyType}`,
         );
+    }
+  }
+
+  /**
+   * The proof key of `pem`, an unencrypted PEM private key: EC P-256 or P-384, Ed25519 or RSA, refused
+   * `usage` otherwise. Where the PEM comes from, a file, a vault or a hardware module's export, is the caller's.
+   */
+  static fromPem(pem: string | Buffer): ProofKey {
+    let key: KeyObject;
+    try {
+      key = createPrivateKey(pem);
+    } catch (error) {
+      throw new Refusal("validation", Refusal.USAGE, `the proof key: not an unencrypted PEM private key: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      return ProofKey.of(key);
+    } catch (error) {
+      throw new Refusal("validation", Refusal.USAGE, `the proof key: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

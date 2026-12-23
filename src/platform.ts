@@ -4,13 +4,15 @@
 // The Platform Plane, where every client starts (`req1-iam-community.md` SDKs, Platform Plane): its
 // document, `GET /.well-known/permguard-platform`, names the partition's Authority Plane, its
 // address and the issuer its tokens carry. The SDK reads it once at start and again every
-// `platform.refresh`, five minutes; a document it cannot read leaves the one it holds in force, and
-// one that names another Authority Plane is another installation, never followed.
+// `platform.refresh`, five minutes, and checks of it what the specification asks a client: its
+// version, 1, and the Authority Plane's `url`, `https://`, and `issuer`; every other member, the
+// Platform Plane's identifier, the org and partition, the Audit and Inventory Planes, the
+// infrastructure's sources and the digest, is a Host's and is ignored. A document read is followed
+// at once; one it cannot read, or refuses, leaves the one it holds in force.
 
 import * as https from "node:https";
 import { Refusal } from "./errors";
 import { exchange, jsonOf } from "./exchange";
-import { Identifier } from "./identifier";
 
 const DOCUMENT_PATH = "/.well-known/permguard-platform";
 /** `platform.refresh`: how long a document is held before it is read again. */
@@ -19,7 +21,6 @@ const TIMEOUT_MS = 10_000;
 
 /** The Authority Plane a document names. */
 export interface AuthorityPlane {
-  identifier: string;
   /** Where its token endpoint answers, `https://`. */
   url: string;
   /** The `iss` its tokens carry. */
@@ -70,11 +71,6 @@ export class Platform {
       if (this.held !== undefined) return this.held.authority;
       throw error;
     }
-    if (this.held !== undefined && this.held.authority.identifier !== authority.identifier) {
-      // Another Authority Plane is another installation: the held one stays (Platform Plane, Refresh).
-      this.held = { authority: this.held.authority, at: Date.now() };
-      return this.held.authority;
-    }
     this.held = { authority, at: Date.now() };
     return authority;
   }
@@ -96,7 +92,10 @@ export class Platform {
   }
 }
 
-/** The Authority Plane of a document, refused unless the document is one of its version and form. */
+/**
+ * The Authority Plane of a document, checked as a client checks it: version 1, the Authority Plane's
+ * `url` an `https://` address and its `issuer` named; every other member is ignored.
+ */
 export function authorityOf(document: unknown): AuthorityPlane {
   const object = (value: unknown) =>
     value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -104,19 +103,12 @@ export function authorityOf(document: unknown): AuthorityPlane {
   const authority = object(body?.authority);
   const text = (value: unknown) => (typeof value === "string" ? value : "");
   try {
-    if (body?.version !== 1 || authority === undefined) throw new Error("not a document of version 1");
-    const platform = Identifier.parse(text(body.platform));
-    const named = Identifier.parse(text(authority.identifier));
-    if (platform.kind !== "platform-plane" || named.kind !== "authority-plane") {
-      throw new Error("it names no Platform Plane and Authority Plane");
-    }
-    if (named.org !== platform.org || named.partition !== platform.partition) {
-      throw new Error("it names an Authority Plane of another org or partition");
-    }
+    if (body?.version !== 1) throw new Error("not a document of version 1");
+    if (authority === undefined) throw new Error("it names no Authority Plane");
     const url = authorityBase(text(authority.url));
     const issuer = text(authority.issuer);
     if (!issuer) throw new Error("the Authority Plane's issuer is missing");
-    return { identifier: named.toString(), url, issuer };
+    return { url, issuer };
   } catch (error) {
     throw new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, `the Platform Plane's document does not read: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -128,7 +120,12 @@ function usage(message: string): Refusal {
 
 /** The Authority Plane's address as the Platform Plane's document gives it: `https://`, written without a trailing `/`. */
 export function authorityBase(given: string): string {
-  const url = new URL(given);
-  if (url.protocol !== "https:") throw new Error("the Authority Plane's url is not https://");
+  let url: URL;
+  try {
+    url = new URL(given);
+  } catch {
+    throw new Error("the Authority Plane's url is not https://");
+  }
+  if (url.protocol !== "https:" || !url.hostname) throw new Error("the Authority Plane's url is not https://");
   return url.toString().replace(/\/$/, "");
 }
