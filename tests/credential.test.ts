@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { chmodSync, copyFileSync, symlinkSync, writeFileSync } from "node:fs";
+import * as net from "node:net";
 import { join } from "node:path";
 import test, { mock } from "node:test";
 import * as tls from "node:tls";
@@ -854,43 +855,156 @@ test("a certificate holds exactly one URI SAN, and the key of its certificate", 
   usage(() => Credential.fromFiles({ cert: orders.cert, key: twice.key }), "the key is not the key of the certificate");
 });
 
-test("the Platform Plane's document is checked as the specification asks a client: its version, the Authority Plane's url and issuer (D-G6-5)", () => {
+test("the Platform Plane's document names the Authority Plane of its own org and partition", () => {
   const url = "https://ap.acme.test:8443";
-  const authority = { url, issuer: "https://issuer.acme.test" };
+  assert.deepEqual(authorityOf(platformDocument(url)), {
+    identifier: "permguard://acme.com/global/eu-west-1/authority-plane",
+    org: "acme.com",
+    partition: "global",
+    url,
+    issuer: "https://issuer.acme.test",
+  });
+  for (const document of [
+    { ...(platformDocument(url) as object), version: 2 },
+    platformDocument("http://ap.acme.test:8443"),
+    platformDocument(url, "permguard://acme.org/global/eu-west-1/authority-plane"),
+    platformDocument(url, "permguard://acme.com/global/eu-west-1/control-plane/billing"),
+  ]) {
+    assert.throws(() => authorityOf(document), (error: unknown) => error instanceof Refusal && error.code === "malformed_response");
+  }
+});
+
+test("the Platform Plane's document is checked as the specification asks a client: its version, org and partition, the Authority Plane's identifier, url and issuer", () => {
+  const url = "https://ap.acme.test:8443";
+  const identifier = "permguard://acme.com/global/eu-west-1/authority-plane";
+  const authority = { identifier, url, issuer: "https://issuer.acme.test" };
+  const read = { identifier, org: "acme.com", partition: "global", url, issuer: "https://issuer.acme.test" };
+  const checked = { version: 1, org: "acme.com", partition: "global", authority };
   // Every other member is a Host's, or unknown, and is ignored: the Platform Plane's identifier, the
-  // org and partition, the Authority Plane's identifier, the Audit and Inventory Planes, the
-  // infrastructure's sources and the digest.
+  // Audit and Inventory Planes, the infrastructure's sources and the digest.
   for (const document of [
     platformDocument(url),
-    { version: 1, authority },
+    checked,
     {
-      version: 1,
-      platform: "permguard://acme.com/global/eu-west-1/audit-plane",
-      org: "acme.org",
-      partition: "not-a-partition",
-      infrastructure: { sources: [] },
-      authority: { identifier: "not an identifier", ...authority },
+      ...checked,
+      platform: "permguard://acme.org/global/eu-west-1/audit-plane",
+      infrastructure: { sources: "none" },
       audit: { identifier: 7, url: "http://audit", history: "none" },
+      inventory: { identifier: "not an identifier", peer: "http://inventory" },
       digest: "sha256:not-the-digest",
       later: { added: "by a later minor version" },
     },
   ]) {
-    assert.deepEqual(authorityOf(document), { url, issuer: "https://issuer.acme.test" });
+    assert.deepEqual(authorityOf(document), read);
   }
+  const { version: _version, ...noVersion } = checked;
+  const { org: _org, ...noOrg } = checked;
+  const { partition: _partition, ...noPartition } = checked;
+  const { authority: _authority, ...noAuthority } = checked;
+  const { identifier: _identifier, ...noIdentifier } = authority;
   for (const [document, says] of [
-    [{ authority }, "not a document of version 1"],
-    [{ version: 2, authority }, "not a document of version 1"],
-    [{ version: 1 }, "it names no Authority Plane"],
-    [{ version: 1, authority: { ...authority, url: "http://ap.acme.test:8443" } }, "is not https://"],
-    [{ version: 1, authority: { ...authority, url: "not a url" } }, "is not https://"],
-    [{ version: 1, authority: { url } }, "issuer is missing"],
-    [{ version: 1, authority: { ...authority, issuer: "" } }, "issuer is missing"],
+    [noVersion, "not a document of version 1"],
+    [{ ...checked, version: 2 }, "not a document of version 1"],
+    [{ ...checked, version: "1" }, "not a document of version 1"],
+    [noOrg, "it names no org and partition"],
+    [{ ...checked, org: "" }, "it names no org and partition"],
+    [noPartition, "it names no org and partition"],
+    [{ ...checked, partition: 7 }, "it names no org and partition"],
+    [noAuthority, "it names no Authority Plane"],
+    [{ ...checked, authority: "https://ap.acme.test:8443" }, "it names no Authority Plane"],
+    [{ ...checked, authority: noIdentifier }, "the Authority Plane's identifier is not an identifier"],
+    [{ ...checked, authority: { ...authority, identifier: "not an identifier" } }, "the Authority Plane's identifier is not an identifier"],
+    [{ ...checked, authority: { ...authority, identifier: "permguard://acme.com/global/eu-west-1/audit-plane" } }, "is not an Authority Plane's"],
+    [{ ...checked, authority: { ...authority, identifier: BILLING } }, "is not an Authority Plane's"],
+    [{ ...checked, org: "acme.org" }, "an Authority Plane of another org or partition"],
+    [{ ...checked, partition: "0198f2aa-0000-7000-8000-000000000010" }, "an Authority Plane of another org or partition"],
+    [{ ...checked, authority: { ...authority, identifier: "permguard://acme.org/global/eu-west-1/authority-plane" } }, "an Authority Plane of another org or partition"],
+    [{ ...checked, authority: { ...authority, url: "http://ap.acme.test:8443" } }, "is not https://"],
+    [{ ...checked, authority: { ...authority, url: "https://" } }, "is not https://"],
+    [{ ...checked, authority: { ...authority, url: "not a url" } }, "is not https://"],
+    [{ ...checked, authority: { identifier, url } }, "issuer is missing"],
+    [{ ...checked, authority: { ...authority, issuer: "" } }, "issuer is missing"],
   ] as const) {
     assert.throws(
       () => authorityOf(document),
       (error: unknown) =>
         error instanceof Refusal && error.errorClass === "unavailable" && error.code === "malformed_response" && error.message.includes(says),
+      JSON.stringify(document),
     );
+  }
+});
+
+test("a refresh naming another Authority Plane is another installation, never followed: nothing is sent toward it (Platform Plane, Refresh)", async () => {
+  const held = await authorityPlane(pki);
+  const moved = await authorityPlane(pki);
+  // Another installation's Authority Plane: every connection it is offered is counted, and closed.
+  const reached: string[] = [];
+  const other = net.createServer((socket) => {
+    reached.push(String(socket.remoteAddress));
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+  const otherUrl = `https://localhost:${(other.address() as net.AddressInfo).port}`;
+  let document = platformDocument(held.url);
+  const served = await serve(pki, localhost, "tls", (_request, _body, response) => json(response, 200, document));
+  const plane = await dataPlane(pki, "mtls");
+  const client = new Client(plane.url, { resource: DATA_PLANE, credential: Credential.fromFiles({ cert: orders.cert, key: orders.key }), caFile: pki.caFile, platformEndpoint: served.url });
+  const start = Date.now();
+  // Past `platform.refresh` and the token's lifetime: the document is read again, a new token asked.
+  const later = (minutes: number) => mock.method(Date, "now", () => start + minutes * 60_000);
+  let now: ReturnType<typeof later> | undefined;
+  try {
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.equal(held.issued.length, 1);
+    document = platformDocument(otherUrl, "permguard://acme.com/global/us-east-1/authority-plane");
+    now = later(11);
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.equal(held.issued.length, 2, "the token asked of the Authority Plane held");
+    assert.deepEqual(reached, [], "nothing sent toward another installation's Authority Plane");
+    now.mock.restore();
+    // A new address of the Authority Plane held applies at once.
+    document = platformDocument(moved.url);
+    now = later(22);
+    assert.equal((await client.evaluate(ask)).decision, true);
+    assert.equal(moved.issued.length, 1, "the new address of the Authority Plane held is followed");
+    assert.equal(held.issued.length, 2);
+    assert.deepEqual(reached, []);
+  } finally {
+    now?.mock.restore();
+    client.close();
+    await plane.close();
+    await served.close();
+    await held.close();
+    await moved.close();
+    await new Promise<void>((resolve) => other.close(() => resolve()));
+  }
+});
+
+test("a resource outside the Authority Plane's org and partition is refused usage before any token is asked", async () => {
+  const world = await platform();
+  const plane = await dataPlane(pki, "tls");
+  try {
+    for (const resource of [
+      "permguard://acme.com/0198f2aa-0000-7000-8000-000000000010/eu-west-1/data-plane/billing-dp-01",
+      "permguard://acme.org/global/eu-west-1/data-plane/billing-dp-01",
+    ]) {
+      for (const credential of [Credential.fromFiles({ cert: orders.cert, key: orders.key }), Credential.fromJwtProvider(() => jwtOf({ sub: "pipeline/billing" }))]) {
+        const client = new Client(plane.url, { resource, credential, caFile: pki.caFile, platformEndpoint: world.endpoint });
+        try {
+          const refused = await refusal(client.evaluate(ask));
+          const says = `the resource ${resource} is not of the Platform Plane's partition, acme.com/global: its tokens would be asked of another installation`;
+          assert.deepEqual([refused.errorClass, refused.code], ["validation", Refusal.USAGE]);
+          assert.ok(refused.message.endsWith(says), refused.message);
+        } finally {
+          client.close();
+        }
+      }
+    }
+    assert.equal(world.authority.issued.length, 0, "no token asked");
+    assert.deepEqual([plane.admitted.length, plane.refusals.length], [0, 0], "no call reached the data plane");
+  } finally {
+    await plane.close();
+    await world.close();
   }
 });
 

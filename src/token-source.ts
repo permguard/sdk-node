@@ -38,6 +38,7 @@ import {
 import type { ProofKey } from "./dpop";
 import { Refusal } from "./errors";
 import { exchange, header, jsonOf } from "./exchange";
+import { Identifier } from "./identifier";
 import { type AuthorityPlane, Platform } from "./platform";
 
 const TOKEN_PATH = "/authority/v1/token";
@@ -192,7 +193,15 @@ class AuthorityTokenEndpoint implements TokenEndpoint {
     if (this.platform === undefined) {
       throw usage("a credential that exchanges at the token endpoint needs the Platform Plane, where the Authority Plane is read: `platformEndpoint` or PERMGUARD_PLATFORM_ENDPOINT");
     }
-    return this.platform.authority();
+    const authority = await this.platform.authority();
+    const destination = Identifier.parse(this.resource);
+    if (destination.org !== authority.org || destination.partition !== authority.partition) {
+      // Planes work together only inside one partition: no credential goes toward another's.
+      throw usage(
+        `the resource ${this.resource} is not of the Platform Plane's partition, ${authority.org}/${authority.partition}: its tokens would be asked of another installation`,
+      );
+    }
+    return authority;
   }
 
   /** A token for `form`, on a connection showing `shown` when there is one: a nonce is retried on it. */
