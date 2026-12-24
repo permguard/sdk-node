@@ -17,10 +17,14 @@
 // unavailable (a refusal of class `unavailable`), the one held serves until it ends; any other
 // failure drops it.
 //
-// | Exchange                 | At `/authority/v1/token`                                                         |
-// | ------------------------ | -------------------------------------------------------------------------------- |
-// | `exchangeCertificate()`  | `tls_client_auth`: the connection shows the certificate, `client_id` its URI SAN |
-// | `exchangeAssertion(jwt)` | `private_key_jwt`: the JWT as a client assertion, a DPoP proof of the proof key  |
+// | Exchange                 | At `/authority/v1/token`                                                        |
+// | ------------------------ | ------------------------------------------------------------------------------- |
+// | `exchangeCertificate()`  | `tls_client_auth`: the certificate shown, `client_id` when it names one         |
+// | `exchangeAssertion(jwt)` | `private_key_jwt`: the JWT as a client assertion, a DPoP proof of the proof key |
+//
+// A certificate's `client_id` is the Permguard ID its one `permguard://` URI SAN names, or an
+// SVID's SPIFFE ID; a certificate an external PKI names by its own names sends none, and its
+// Identity Source's rules map it (`req1-iam-community.md` 5. Exchange it for a token, step 4).
 
 import * as https from "node:https";
 import {
@@ -131,7 +135,7 @@ export class TokenSource {
   private async ask(binding: Binding, shown: Certificate | undefined, proofKey: ProofKey | undefined, bound: string): Promise<Held> {
     const asked = Date.now();
     if (shown !== undefined && shown.notAfter.getTime() <= asked) {
-      throw usage(`the certificate of ${shown.identifier} expired at ${utc(shown.notAfter)}: no new token is asked with it; renew the certificate`);
+      throw usage(`the certificate of ${shown.named} expired at ${utc(shown.notAfter)}: no new token is asked with it; renew the certificate`);
     }
     const endpoint = new AuthorityTokenEndpoint(this.platform, this.ca, this.resource, binding, shown, proofKey);
     const token = await this.credential.token({ resource: this.resource, binding, endpoint });
@@ -177,7 +181,8 @@ class AuthorityTokenEndpoint implements TokenEndpoint {
     if (shown === undefined) {
       return Promise.reject(usage("exchangeCertificate presents the certificate the connection shows: this credential shows none"));
     }
-    const form = new URLSearchParams({ grant_type: "client_credentials", resource: this.resource, client_id: shown.identifier });
+    const form = new URLSearchParams({ grant_type: "client_credentials", resource: this.resource });
+    if (shown.clientId !== undefined) form.set("client_id", shown.clientId);
     return this.exchange(form, shown);
   }
 
@@ -275,7 +280,7 @@ function tokenRefusal(status: number, body: Record<string, unknown> | undefined,
     // The Authority Plane names no source on the wire (SEC-053): what it may be is said here.
     detail =
       shown !== undefined
-        ? `the Authority Plane did not accept the certificate of ${shown.identifier}: no Identity Source the identity of its longest match ` +
+        ? `the Authority Plane did not accept the certificate of ${shown.named}: no Identity Source the identity of its longest match ` +
           "admits vouches for it, it is outside its dates or revoked, or the identity is not active"
         : "the Authority Plane did not accept the JWT: no Identity Source the identity it maps to admits names its issuer, it is for " +
           "another audience, expired or already used (a JWT is spent at the token endpoint: give a new one), or the identity is not active";

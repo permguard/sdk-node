@@ -26,6 +26,7 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { inspect } from "node:util";
 import { ProofKey } from "./dpop";
 import { Refusal } from "./errors";
+import { SCHEME as IDENTIFIER_SCHEME } from "./identifier";
 import { Secret } from "./secret";
 import { WorkloadApi } from "./workload-api";
 
@@ -47,11 +48,17 @@ export type Binding = "certificate" | "dpop";
 /** A token's type: `DPoP`, or the certificate-bound `Bearer`. */
 export type TokenType = "DPoP" | "Bearer";
 
-/** A certificate with its chain and its own key, as a connection shows it. */
+/**
+ * A certificate with its chain and its own key, as a connection shows it. Its `clientId` at the
+ * token endpoint is the Permguard ID its one `permguard://` URI SAN names, or an X.509-SVID's
+ * SPIFFE ID; a certificate an external PKI names by its own names, a URI or a DNS name its Identity
+ * Source's rules map, names none and is sent without one (`req1-iam-community.md` An external PKI,
+ * 5. Exchange it for a token, step 4).
+ */
 export class Certificate {
   private constructor(
-    /** The one URI SAN of the certificate: the `client_id` at the token endpoint. */
-    readonly identifier: string,
+    /** The `client_id` at the token endpoint, `undefined` when the certificate names none. */
+    readonly clientId: string | undefined,
     /** The certificate and its intermediates after it, PEM. */
     readonly chain: string,
     /** The private key, PEM PKCS#8: shown on a handshake, never printed. */
@@ -66,14 +73,22 @@ export class Certificate {
     readonly digest: string,
   ) {}
 
-  /** The certificate of the PEM `chain`, the certificate first, and its unencrypted private key `key`: exactly one URI SAN, and its own key. */
+  /**
+   * The certificate of the PEM `chain`, the certificate first, and its unencrypted private key
+   * `key`: refused when it names two Permguard IDs as URI SANs, or the key is not its own.
+   */
   static fromPem(chain: string, key: string): Certificate {
     return certificateOf(chain, key, "the certificate");
   }
 
+  /** What a message names the certificate by: its `client_id`, else its thumbprint. */
+  get named(): string {
+    return this.clientId ?? `the certificate x5t#S256 ${this.x5t}`;
+  }
+
   /** @internal */
-  static of(identifier: string, chain: string, key: string, x5t: string, proofKey: ProofKey, notAfter: Date, digest: string): Certificate {
-    return new Certificate(identifier, chain, new Secret(key), x5t, proofKey, notAfter, digest);
+  static of(clientId: string | undefined, chain: string, key: string, x5t: string, proofKey: ProofKey, notAfter: Date, digest: string): Certificate {
+    return new Certificate(clientId, chain, new Secret(key), x5t, proofKey, notAfter, digest);
   }
 }
 
@@ -168,8 +183,7 @@ export const Credential = {
   },
 
   /**
-   * A certificate whose one URI SAN is the client's identifier and its private key, PEM files read
-   * again whenever they change, the key's readable by its owner only; `chain`, its intermediates
+   * A certificate and its private key, PEM files read again whenever they change, the key's readable by its owner only; `chain`, its intermediates
    * up to its Identity Source's CA.
    */
   fromFiles(options: { cert: string; key: string; chain?: string }): Credential {
@@ -456,9 +470,11 @@ export function certificateOf(chain: string, keyPem: string, named: string): Cer
   } catch (error) {
     throw usage(`${named}: the certificate or its key does not read: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const uris = uriSans(certificate.subjectAltName);
-  if (uris.length !== 1) {
-    throw usage(`${named}: the certificate holds ${uris.length} URI SANs: a credential holds exactly one, the workload's identifier`);
+  let clientId: string | undefined;
+  try {
+    clientId = clientIdOf(uriSans(certificate.subjectAltName));
+  } catch (error) {
+    throw usage(`${named}: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!certificate.checkPrivateKey(key)) throw usage(`${named}: the key is not the key of the certificate`);
   let proofKey: ProofKey;
@@ -469,7 +485,7 @@ export function certificateOf(chain: string, keyPem: string, named: string): Cer
   }
   const pkcs8 = key.export({ type: "pkcs8", format: "pem" }).toString();
   return Certificate.of(
-    uris[0],
+    clientId,
     chain,
     pkcs8,
     createHash("sha256").update(certificate.raw).digest("base64url"),
@@ -477,6 +493,20 @@ export function certificateOf(chain: string, keyPem: string, named: string): Cer
     new Date(Date.parse(certificate.validTo)),
     digestOf(chain, keyPem),
   );
+}
+
+/**
+ * The `client_id` a certificate whose URI SANs are `uris` is asked a token with: its one
+ * `permguard://` URI SAN, the Permguard ID it names; an X.509-SVID's SPIFFE ID, its one URI SAN;
+ * none for a certificate an external PKI names by its own names, a URI or a DNS name the rules of
+ * its Identity Source map. Two Permguard IDs are refused: a credential proves one.
+ */
+function clientIdOf(uris: string[]): string | undefined {
+  const named = uris.filter((uri) => uri.startsWith(IDENTIFIER_SCHEME));
+  if (named.length > 1) throw new Error(`the certificate names ${named.length} Permguard IDs as URI SANs: a credential proves one`);
+  if (named.length === 1) return named[0];
+  if (uris.length === 1 && uris[0].startsWith("spiffe://")) return uris[0];
+  return undefined;
 }
 
 /** The URI names of a certificate's SAN, as Node writes them: `URI:…`, a value with a `,` or a quote quoted as JSON. */

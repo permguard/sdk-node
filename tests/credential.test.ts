@@ -677,7 +677,7 @@ test("a token an extension gives of another binding or key is never sent; a JWT'
 test("a certificate's proof key is its own key, and one that is not its certificate's is refused", () => {
   const shown = Certificate.fromPem(pki.read("orders.pem"), pki.read("orders.key"));
   assert.equal(shown.proofKey.jkt, ProofKey.of(createPrivateKey(pki.read("orders.key"))).jkt);
-  assert.equal(shown.identifier, ORDERS);
+  assert.equal(shown.clientId, ORDERS);
   assert.ok(!inspect(shown, { depth: 20 }).includes("PRIVATE KEY"), "its key never shown");
   pki.issue("not-orders", `URI:${ORDERS}`);
   usage(() => Certificate.fromPem(pki.read("orders.pem"), pki.read("not-orders.key")), "not the key of the certificate");
@@ -848,11 +848,43 @@ test("expectIdentifier over gRPC: a data plane that is not the resource is refus
   }
 });
 
-test("a certificate holds exactly one URI SAN, and the key of its certificate", async () => {
+test("a certificate names at most one Permguard ID, and holds the key of its certificate", async () => {
   const twice = pki.issue("twice", `URI:${ORDERS},URI:permguard://acme.com/global/eu-west-1/application/other`);
-  // Refused when the credential is made: its files are read then.
-  usage(() => Credential.fromFiles({ cert: twice.cert, key: twice.key }), "the certificate holds 2 URI SANs");
+  // Refused when the credential is made: its files are read then; and given with a token alike.
+  usage(() => Credential.fromFiles({ cert: twice.cert, key: twice.key }), "the certificate names 2 Permguard IDs");
+  usage(() => Certificate.fromPem(pki.read("twice.pem"), pki.read("twice.key")), "the certificate names 2 Permguard IDs");
   usage(() => Credential.fromFiles({ cert: orders.cert, key: twice.key }), "the key is not the key of the certificate");
+});
+
+test("a certificate an external PKI names by its own names asks its token with no client_id; a Permguard ID among them is sent (An external PKI, step 4)", async () => {
+  const world = await platform();
+  const mtlsPlane = await dataPlane(pki, "mtls");
+  const cases: [string, string | undefined][] = [
+    ["DNS:orders.apps.acme.internal", undefined],
+    ["URI:https://id.acme.internal/app/orders", undefined],
+    [`DNS:orders.acme.com,URI:https://id.acme.internal/app/orders,URI:${ORDERS}`, ORDERS],
+    [`URI:${ORDERS}`, ORDERS],
+  ];
+  const clients: Client[] = [];
+  try {
+    for (const [index, [san, clientId]] of cases.entries()) {
+      const issued = pki.issue(`external-${index}`, san);
+      const credential = Credential.fromFiles({ cert: issued.cert, key: issued.key });
+      const shown = await credential.certificate();
+      assert.equal(shown?.clientId, clientId, san);
+      const client = new Client(mtlsPlane.url, { resource: DATA_PLANE, credential, caFile: pki.caFile, platformEndpoint: world.endpoint });
+      clients.push(client);
+      assert.equal((await client.evaluate(ask)).decision, true, san);
+      const asked = world.authority.issued.at(-1)!;
+      assert.equal(asked.clientId, clientId, san);
+      assert.ok(asked.certificate, "the certificate is shown at the token endpoint");
+    }
+    assert.equal(world.authority.issued.length, cases.length);
+  } finally {
+    for (const client of clients) client.close();
+    await mtlsPlane.close();
+    await world.close();
+  }
 });
 
 test("the Platform Plane's document names the Authority Plane of its own org and partition", () => {

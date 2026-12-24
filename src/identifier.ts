@@ -8,7 +8,8 @@
 
 import { Refusal } from "./errors";
 
-const SCHEME = "permguard://";
+/** The scheme of a Permguard ID. */
+export const SCHEME = "permguard://";
 const MAX_BYTES = 2048;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SEGMENT = /^[a-z0-9][a-z0-9-]{0,62}$/;

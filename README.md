@@ -240,7 +240,9 @@ PERMGUARD_CREDENTIAL_CERT=/etc/orders/permguard/orders.pem
 PERMGUARD_CREDENTIAL_KEY=/etc/orders/permguard/orders.key
 ```
 
-A certificate, or an SVID, is the credential of a workload: its one URI SAN is its identifier, such as `permguard://acme.com/global/eu-west-1/application/orders`, or a name its Identity Source maps to one.
+A certificate, or an SVID, is the credential of a workload: its Permguard ID as its one `permguard://` URI SAN, such as `permguard://acme.com/global/eu-west-1/application/orders`, an SVID's SPIFFE ID, or names of an external PKI's own, DNS names or a URI, that its Identity Source's rules map to one.
+At the token endpoint it sends its Permguard ID, or the SVID's SPIFFE ID, as `client_id`; a certificate an external PKI names by its own names alone is sent without a `client_id`, and its Identity Source's mapping rules name it at the Authority Plane.
+A certificate naming two Permguard IDs is refused when the credential is made: a credential proves one.
 The SDK always offers it on the wire, and asks the token of the listener's profile, which the TLS handshake tells:
 
 | Credential          | Listener in TLS                                                         | Listener in mutual TLS                                         |

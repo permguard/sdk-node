@@ -244,10 +244,13 @@ export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Pr
       if (request.headers.dpop === undefined) return json(response, 400, { error: "invalid_dpop_proof", error_description: "a JWT's token is bound to the caller's key" });
       if (spent.has(assertion)) return json(response, 401, { error: "invalid_client" });
       sub = BILLING;
-    } else if (shown !== undefined && form.get("client_id")) {
-      // Step 4: the SAN URI is the `client_id`, which becomes `sub`.
+    } else if (shown !== undefined && form.has("client_id")) {
+      // Step 4: a `client_id`, when sent, is a SAN URI of the certificate, and becomes `sub`.
       if (!(shown.subjectaltname ?? "").split(", ").includes(`URI:${form.get("client_id")}`)) return json(response, 401, { error: "invalid_client" });
       sub = form.get("client_id")!;
+    } else if (shown !== undefined) {
+      // Step 4, an external PKI: no `client_id`; the lab's source maps the PKI's own names to `orders`.
+      sub = ORDERS;
     } else {
       return json(response, 401, { error: "invalid_client" });
     }
