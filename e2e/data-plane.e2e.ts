@@ -91,16 +91,16 @@ for (const [name, server] of [
         "the batch",
       );
 
-      // A ledger named that the plane does not hold is refused as one the token does not reach:
-      // the plane tells nothing of what exists outside a caller's scope.
+      // A ledger this plane does not mirror, asked with a token that covers the tenant, is not
+      // found: `ledger_not_served`, never a `forbidden` that reads as a missing permission.
       const missing = { ...ask("alice"), ledger: "nope" };
-      assert.equal(await refusalCode(client.evaluate(missing)), "forbidden");
+      assert.equal(await refusalCode(client.evaluate(missing)), "ledger_not_served");
 
       // The tenant beside the zone: `application`, the zone's own, decides as when left out;
-      // another tenant holds no such zone, so the request is refused, never decided.
+      // another tenant holds no such zone, and this plane does not serve it.
       assert.ok((await client.evaluate({ ...ask("alice"), tenant: "application" })).decision);
       const elsewhere = { ...ask("alice"), tenant: "0198f2aa-0000-7000-8000-000000000077" };
-      assert.equal(await refusalCode(client.evaluate(elsewhere)), "forbidden");
+      assert.equal(await refusalCode(client.evaluate(elsewhere)), "ledger_not_served");
 
       // The caller is authenticated: a nonce asks for a signed response, and the plane signs it.
       const signed = await client.evaluate({ ...ask("alice"), requestNonce: "ZTJlLW5vbmNlLTE2LWJ5dGVz" });

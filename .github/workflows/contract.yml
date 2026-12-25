@@ -50,9 +50,12 @@ jobs:
             echo "E2E_SOURCE=$RUNNER_TEMP/permguard-src" >> "$GITHUB_ENV"
           fi
       - name: The pinned Permguard, twice, over TLS and over mutual TLS, each serving a ledger
-        run: echo "E2E_DIR=$(bash scripts/e2e-server.sh "$RUNNER_TEMP/permguard")" >> "$GITHUB_ENV"
+        # Assigned apart, so that the step fails when the servers do not come up.
+        run: |
+          dir="$(bash scripts/e2e-server.sh "$RUNNER_TEMP/permguard")"
+          echo "E2E_DIR=$dir" >> "$GITHUB_ENV"
       - name: Every credential, over HTTP on TLS and gRPC on mutual TLS
         run: npm run test:e2e
       - name: The servers' logs
         if: failure()
-        run: tail -100 "$RUNNER_TEMP"/permguard/*/server.log
+        run: tail -n 100 "$RUNNER_TEMP"/permguard/*/server.log
