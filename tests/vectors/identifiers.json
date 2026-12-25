@@ -297,7 +297,7 @@
       },
       {
         "text": "permguard://cluster.local/global/dev/control-plane/local",
-        "org": "localhost",
+        "org": "cluster.local",
         "partition": "global",
         "region": "dev",
         "kind": "control-plane",
