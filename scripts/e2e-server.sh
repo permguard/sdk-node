@@ -67,7 +67,7 @@ configuration_of() {
 }
 
 offset="${E2E_PORT_OFFSET:-0}"
-local_id="permguard://localhost/global/local"
+local_id="permguard://cluster.local/global/default"
 cat > "$work/request.json" <<'JSON'
 {"zone":"e2e","ledger":"policies","subject":{"type":"User","id":"alice"},"action":{"name":"read"},"resource":{"type":"Document","id":"d"}}
 JSON
