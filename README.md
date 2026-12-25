@@ -374,9 +374,9 @@ npm pack --dry-run
 ```
 
 `src/proto/permguard/data/v1/pdp.proto` and `tests/vectors` are the contract of the Permguard `PERMGUARD_CONTRACT` names; `bash scripts/check-contract.sh src/proto/permguard/data/v1/pdp.proto` checks them, and the bindings are regenerated whenever the proto changes.
-`bash scripts/e2e-server.sh` starts that Permguard with a ledger and the development identities' certificates the end-to-end tests use, its administrator's permissions attached with the CLI's `permguard authority identities permissions attach`, and prints the directory it works in: `E2E_DIR=<directory> npm run test:e2e` runs them.
-It downloads a release; for a commit, name the directory of `permguard-all-in-one` and `permguard` built from it with `E2E_BIN_DIR`, and its `crates/permguard-all-in-one/config.local.yml` with `E2E_CONFIG`.
-`E2E_PORT_OFFSET` moves every port when another server holds the usual ones, and `scripts/e2e-server.sh stop <directory>` stops the server.
+`bash scripts/e2e-server.sh` starts that Permguard twice, from its `config.local-tls.yml` and its `config.local-mtls.yml`, each with a ledger and the development identities' certificates the end-to-end tests use, its administrator's permissions attached with the CLI's `permguard authority identities permissions attach`, and writes `e2e.json` in the directory it prints, which `E2E_DIR=<directory> npm run test:e2e` reads.
+It downloads a release; for a commit, name the directory of `permguard-all-in-one` and `permguard` built from it with `E2E_BIN_DIR`, and its checkout with `E2E_SOURCE`.
+`E2E_PORT_OFFSET` moves every port when another server holds the usual ones, the mutual-TLS server's 200 above, and `scripts/e2e-server.sh stop <directory>` stops both servers.
 
 ## License
 

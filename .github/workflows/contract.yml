@@ -47,11 +47,12 @@ jobs:
             cargo build --release --locked --manifest-path "$RUNNER_TEMP/permguard-src/Cargo.toml" \
               -p permguard-all-in-one -p permguard-cli
             echo "E2E_BIN_DIR=$RUNNER_TEMP/permguard-src/target/release" >> "$GITHUB_ENV"
+            echo "E2E_SOURCE=$RUNNER_TEMP/permguard-src" >> "$GITHUB_ENV"
           fi
-      - name: The pinned Permguard, serving a ledger
+      - name: The pinned Permguard, twice, over TLS and over mutual TLS, each serving a ledger
         run: echo "E2E_DIR=$(bash scripts/e2e-server.sh "$RUNNER_TEMP/permguard")" >> "$GITHUB_ENV"
       - name: Every credential, over HTTP on TLS and gRPC on mutual TLS
         run: npm run test:e2e
-      - name: The server's log
+      - name: The servers' logs
         if: failure()
-        run: tail -100 "$RUNNER_TEMP/permguard/server.log"
+        run: tail -100 "$RUNNER_TEMP"/permguard/*/server.log
