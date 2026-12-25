@@ -17,7 +17,7 @@ test("a key's thumbprint is RFC 7638's", () => {
   assert.equal(thumbprint(jwk), "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
 });
 
-test("a proof is signed with the attestation's own key, of every algorithm a Plane accepts", () => {
+test("a proof is signed with the certificate's own key, of every algorithm a Plane accepts", () => {
   const keys = [
     ["ES256", generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey],
     ["ES384", generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey],

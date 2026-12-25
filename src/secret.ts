@@ -4,7 +4,7 @@
 import { inspect } from "node:util";
 
 /**
- * A secret the SDK holds, a secret key, a private key or a token: written, inspected or serialised,
+ * A secret the SDK holds, a private key or a token: written, inspected or serialised,
  * it shows nothing of itself, so no log, trace or error ever carries it.
  */
 export class Secret {

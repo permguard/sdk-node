@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // DPoP on the client's side (RFC 9449; `req1-iam-community.md` What a Plane checks): the proof a
-// client signs with its attestation's key for every request to a TLS listener, and for the token
+// client signs with its credential's proof key for every request to a TLS listener, and for the token
 // endpoint when it asks a token bound to that key.
 //
 // | Member       | Value                                                                              |
 // | ------------ | ---------------------------------------------------------------------------------- |
 // | `typ`        | `dpop+jwt`                                                                         |
 // | `alg`        | `ES256`, `ES384`, `EdDSA` or `PS256`, the key's                                    |
-// | `jwk`        | The key's public half, the one its certificate carries                             |
+// | `jwk`        | The proof key's public half: a certificate's own, or a key the credential made     |
 // | `htm`        | The request's method; `POST` on gRPC                                               |
 // | `htu`        | The URL called, without query; on gRPC `https://<host>:<port>/<service>/<method>`  |
 // | `iat`, `jti` | Now, and 128 random bits                                                           |
@@ -21,6 +21,7 @@
 
 import {
   createHash,
+  createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
   type JsonWebKey,
@@ -29,6 +30,7 @@ import {
   sign,
   constants,
 } from "node:crypto";
+import { Refusal } from "./errors";
 
 /** The key a proof is signed with, and the thumbprint a token bound to it names (`cnf.jkt`). */
 export class ProofKey {
@@ -41,7 +43,7 @@ export class ProofKey {
     readonly jkt: string,
   ) {}
 
-  /** The proof key of `key`, an attestation's private key: EC P-256 or P-384, Ed25519 or RSA. */
+  /** The proof key of `key`, a certificate's or a given token's private key: EC P-256 or P-384, Ed25519 or RSA. */
   static of(key: KeyObject): ProofKey {
     const exported = createPublicKey(key).export({ format: "jwk" });
     switch (key.asymmetricKeyType) {
@@ -63,7 +65,25 @@ export class ProofKey {
     }
   }
 
-  /** A new EC P-256 key, kept in memory only: the key an access key's tokens are bound to. */
+  /**
+   * The proof key of `pem`, an unencrypted PEM private key: EC P-256 or P-384, Ed25519 or RSA, refused
+   * `usage` otherwise. Where the PEM comes from, a file, a vault or a hardware module's export, is the caller's.
+   */
+  static fromPem(pem: string | Buffer): ProofKey {
+    let key: KeyObject;
+    try {
+      key = createPrivateKey(pem);
+    } catch (error) {
+      throw new Refusal("validation", Refusal.USAGE, `the proof key: not an unencrypted PEM private key: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      return ProofKey.of(key);
+    } catch (error) {
+      throw new Refusal("validation", Refusal.USAGE, `the proof key: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** A new EC P-256 key, kept in memory only: the key a JWT credential binds its tokens to, or a credential of a package's own. */
   static generate(): ProofKey {
     return ProofKey.of(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
   }

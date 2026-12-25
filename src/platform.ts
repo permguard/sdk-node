@@ -4,8 +4,12 @@
 // The Platform Plane, where every client starts (`req1-iam-community.md` SDKs, Platform Plane): its
 // document, `GET /.well-known/permguard-platform`, names the partition's Authority Plane, its
 // address and the issuer its tokens carry. The SDK reads it once at start and again every
-// `platform.refresh`, five minutes; a document it cannot read leaves the one it holds in force, and
-// one that names another Authority Plane is another installation, never followed.
+// `platform.refresh`, five minutes, and checks of it what the specification asks a client: its
+// version, 1, its org and partition, and the Authority Plane's `identifier`, of that org and
+// partition, `url`, `https://`, and `issuer`; every other member, the Platform Plane's identifier,
+// the Audit and Inventory Planes, the infrastructure's sources and the digest, is a Host's and is
+// ignored. A document it cannot read, or refuses, leaves the one it holds in force, and one that
+// names another Authority Plane is another installation, never followed: nothing is sent toward it.
 
 import * as https from "node:https";
 import { Refusal } from "./errors";
@@ -19,7 +23,11 @@ const TIMEOUT_MS = 10_000;
 
 /** The Authority Plane a document names. */
 export interface AuthorityPlane {
+  /** Its identifier, `permguard://{org}/{partition}/{region}/authority-plane`. */
   identifier: string;
+  /** The org and partition the document serves, the Authority Plane's. */
+  org: string;
+  partition: string;
   /** Where its token endpoint answers, `https://`. */
   url: string;
   /** The `iss` its tokens carry. */
@@ -41,11 +49,11 @@ export class Platform {
     try {
       parsed = new URL(endpoint);
     } catch {
-      throw usage(`the Platform Plane's endpoint ${JSON.stringify(endpoint)} is not a URL`);
+      throw usage(`the Platform Plane's endpoint is an https:// address with no path, query, fragment or user: not ${JSON.stringify(endpoint)}`);
     }
     // Discovery says where a credential goes: it is read only over verified TLS.
-    if (parsed.protocol !== "https:" || parsed.search || parsed.hash || parsed.username || parsed.password) {
-      throw usage("the Platform Plane's endpoint is an https:// address, with no credentials, query or fragment");
+    if (parsed.protocol !== "https:" || !["", "/"].includes(parsed.pathname) || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      throw usage(`the Platform Plane's endpoint is an https:// address with no path, query, fragment or user: not ${JSON.stringify(endpoint)}`);
     }
     this.endpoint = parsed;
   }
@@ -96,7 +104,11 @@ export class Platform {
   }
 }
 
-/** The Authority Plane of a document, refused unless the document is one of its version and form. */
+/**
+ * The Authority Plane of a document, checked as a client checks it: version 1, its org and
+ * partition, the Authority Plane's `identifier` of that org and partition, its `url` an `https://`
+ * address and its `issuer` named; every other member is ignored.
+ */
 export function authorityOf(document: unknown): AuthorityPlane {
   const object = (value: unknown) =>
     value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -104,19 +116,27 @@ export function authorityOf(document: unknown): AuthorityPlane {
   const authority = object(body?.authority);
   const text = (value: unknown) => (typeof value === "string" ? value : "");
   try {
-    if (body?.version !== 1 || authority === undefined) throw new Error("not a document of version 1");
-    const platform = Identifier.parse(text(body.platform));
-    const named = Identifier.parse(text(authority.identifier));
-    if (platform.kind !== "platform-plane" || named.kind !== "authority-plane") {
-      throw new Error("it names no Platform Plane and Authority Plane");
+    if (body?.version !== 1) throw new Error("not a document of version 1");
+    const org = text(body.org);
+    const partition = text(body.partition);
+    if (!org || !partition) throw new Error("it names no org and partition");
+    if (authority === undefined) throw new Error("it names no Authority Plane");
+    let named: Identifier;
+    try {
+      named = Identifier.parse(text(authority.identifier));
+    } catch {
+      throw new Error("the Authority Plane's identifier is not an identifier");
     }
-    if (named.org !== platform.org || named.partition !== platform.partition) {
+    if (named.kind !== "authority-plane" || named.tenant !== undefined || named.principal !== undefined || named.name !== undefined) {
+      throw new Error("the Authority Plane's identifier is not an Authority Plane's");
+    }
+    if (named.org !== org || named.partition !== partition) {
       throw new Error("it names an Authority Plane of another org or partition");
     }
     const url = authorityBase(text(authority.url));
     const issuer = text(authority.issuer);
     if (!issuer) throw new Error("the Authority Plane's issuer is missing");
-    return { identifier: named.toString(), url, issuer };
+    return { identifier: named.toString(), org, partition, url, issuer };
   } catch (error) {
     throw new Refusal(Refusal.UNAVAILABLE, Refusal.MALFORMED_RESPONSE, `the Platform Plane's document does not read: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -128,7 +148,12 @@ function usage(message: string): Refusal {
 
 /** The Authority Plane's address as the Platform Plane's document gives it: `https://`, written without a trailing `/`. */
 export function authorityBase(given: string): string {
-  const url = new URL(given);
-  if (url.protocol !== "https:") throw new Error("the Authority Plane's url is not https://");
+  let url: URL;
+  try {
+    url = new URL(given);
+  } catch {
+    throw new Error("the Authority Plane's url is not https://");
+  }
+  if (url.protocol !== "https:" || !url.hostname) throw new Error("the Authority Plane's url is not https://");
   return url.toString().replace(/\/$/, "");
 }

@@ -1,16 +1,16 @@
 // Copyright (c) 2022 Nitro Agility S.r.l.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Client, Credentials, Refusal } from "@permguard/permguard";
+import { Client, Credential, Refusal } from "@permguard/permguard";
 
 async function main(): Promise<void> {
   const endpoint = process.env.PERMGUARD_PDP_URL ?? "grpc://localhost:7443";
-  // The data plane's identifier, as the CLI names it: with it, the client signs in with the one
-  // credential the environment names and asks its tokens for that data plane alone.
+  // The data plane's identifier, as the CLI names it: with it, the client proves who it is with the
+  // one credential the environment names and asks its tokens for that data plane alone.
   const resource = process.env.PERMGUARD_DATA_PLANE;
   const client = new Client(
     endpoint,
-    resource === undefined ? {} : { resource, credentials: Credentials.fromEnv() },
+    resource === undefined ? {} : { resource, credential: Credential.fromEnv() },
   );
 
   try {

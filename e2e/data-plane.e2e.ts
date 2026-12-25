@@ -1,27 +1,30 @@
 // Copyright (c) 2022 Nitro Agility S.r.l.
 // SPDX-License-Identifier: Apache-2.0
 
-// Against a real data plane: `scripts/e2e-server.sh` starts the Permguard PERMGUARD_CONTRACT pins,
-// its data plane serving HTTP on TLS and gRPC on mutual TLS and deciding nothing without a token,
-// with a ledger `e2e/policies` that permits `User:alice` to `read` (BUG-0077), and writes what
-// these tests need to `e2e.json` in the directory it prints. Run with `E2E_DIR=<that directory>
+// Against a real data plane: `scripts/e2e-server.sh` starts the Permguard PERMGUARD_CONTRACT pins
+// twice, its Planes over TLS and over mutual TLS, each deciding nothing without a token and serving
+// a ledger `e2e/policies` that permits `User:alice` to `read` (BUG-0077), and writes what these
+// tests need to `e2e.json` in the directory it prints. Run with `E2E_DIR=<that directory>
 // npm run test:e2e`.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { Client, type ClientOptions, Credentials, type EvaluateRequest, Refusal } from "../src";
+import { Client, type ClientOptions, Credential, type EvaluateRequest, Refusal } from "../src";
 
-interface Setup {
-  http: string;
-  grpc: string;
+interface Server {
+  endpoint: string;
   platform: string;
-  resource: string;
   ca: string;
   certificate: string;
   key: string;
-  secretKeyFile: string;
+}
+
+interface Setup {
+  resource: string;
+  tls: Server;
+  mtls: Server;
 }
 
 function setup(): Setup {
@@ -51,24 +54,27 @@ async function refusalCode(call: Promise<unknown>): Promise<string> {
 }
 
 const world = setup();
-const options = (credentials?: Credentials): ClientOptions => ({
+const options = (server: Server, credential?: Credential): ClientOptions => ({
   resource: world.resource,
-  credentials,
-  caFile: world.ca,
-  platformEndpoint: world.platform,
+  credential,
+  caFile: server.ca,
+  platformEndpoint: server.platform,
   expectIdentifier: true,
 });
-const certificate = () => Credentials.fromFiles({ cert: world.certificate, key: world.key });
+// The server's development developer, `…/tenants/application/identity/developer`, whose certificate
+// the Identity Source `local` vouches for, read from the environment as an application reads it.
+const certificate = (server: Server) =>
+  Credential.fromEnv({ PERMGUARD_CREDENTIAL_CERT: server.certificate, PERMGUARD_CREDENTIAL_KEY: server.key });
 
-// With a certificate, over both listeners: a DPoP-bound token on the TLS one, a certificate-bound
+// With a certificate, over both servers: a DPoP-bound token on the TLS one, a certificate-bound
 // token on the mTLS one; a permit with its evidence, a deny, a batch, a refusal, a signed response
 // and the discovery document (BUG-0077, BUG-0274).
-for (const [name, endpoint] of [
-  ["HTTP on TLS", world.http],
-  ["gRPC on mutual TLS", world.grpc],
-]) {
+for (const [name, server] of [
+  ["HTTP on TLS", world.tls],
+  ["gRPC on mutual TLS", world.mtls],
+] as const) {
   test(`a certificate asks a real data plane over ${name}`, async () => {
-    const client = new Client(endpoint, options(certificate()));
+    const client = new Client(server.endpoint, options(server, certificate(server)));
     try {
       const permit = await client.evaluate(ask("alice"));
       assert.equal(permit.decision, true, "alice reads");
@@ -111,22 +117,23 @@ for (const [name, endpoint] of [
   });
 }
 
-test("an access key asks a real data plane over TLS, and never over mutual TLS", async () => {
-  const credentials = Credentials.fromSecretKeyFile(world.secretKeyFile);
-  const overTls = new Client(world.http, options(credentials));
-  const overMtls = new Client(world.grpc, options(credentials));
+test("a JWT, which shows no certificate, never reaches the data plane's mutual-TLS listener", async () => {
+  let asked = 0;
+  const jwt = Credential.fromJwtProvider(() => {
+    asked += 1;
+    return "e30.e30.c2ln";
+  });
+  const overMtls = new Client(world.mtls.endpoint, options(world.mtls, jwt));
   try {
-    assert.equal((await overTls.evaluate(ask("alice"))).decision, true, "alice reads");
-    assert.equal((await overTls.evaluate(ask("bob"))).decision, false, "bob reads");
     assert.equal(await refusalCode(overMtls.evaluate(ask("alice"))), Refusal.TLS_CLIENT_CERTIFICATE_REQUIRED);
+    assert.equal(asked, 0, "refused before a token is asked");
   } finally {
-    overTls.close();
     overMtls.close();
   }
 });
 
 test("a real data plane decides nothing for a caller without a token", async () => {
-  const client = new Client(world.http, options());
+  const client = new Client(world.tls.endpoint, options(world.tls));
   try {
     assert.equal(await refusalCode(client.evaluate(ask("alice"))), "unauthenticated");
   } finally {

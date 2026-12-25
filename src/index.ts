@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export { Client, type ClientOptions } from "./client";
-export { Credentials } from "./credentials";
+export {
+  type Binding,
+  Certificate,
+  Credential,
+  Token,
+  type TokenEndpoint,
+  type TokenRequest,
+  type TokenType,
+} from "./credential";
+export { ProofKey } from "./dpop";
 export { Refusal } from "./errors";
 export { Identifier, KINDS, type Naming, Prefix, Reference } from "./identifier";
 export { Resource, type ResourceType, Selector, type SelectorForm } from "./selector";
