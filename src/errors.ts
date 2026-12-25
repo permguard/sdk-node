@@ -23,12 +23,17 @@ export class Refusal extends Error {
   readonly code: string;
   readonly httpStatus?: number;
   readonly grpcCode?: string;
+  /**
+   * Why a Permguard ID, a prefix, a reference, a name or a SPIFFE ID is refused: the stable token
+   * Permguard's vectors write beside the refusal, such as `no_tenant`; none for every other refusal.
+   */
+  readonly reason?: string;
 
   constructor(
     errorClass: string,
     code: string,
     message: string,
-    details: { httpStatus?: number; grpcCode?: string } = {},
+    details: { httpStatus?: number; grpcCode?: string; reason?: string } = {},
   ) {
     super(code ? `${code}: ${message}` : message);
     this.name = "Refusal";
@@ -36,6 +41,7 @@ export class Refusal extends Error {
     this.code = code;
     this.httpStatus = details.httpStatus;
     this.grpcCode = details.grpcCode;
+    this.reason = details.reason;
   }
 }
 

@@ -42,7 +42,7 @@ import {
 import type { ProofKey } from "./dpop";
 import { Refusal } from "./errors";
 import { exchange, header, jsonOf } from "./exchange";
-import { Identifier } from "./identifier";
+import { PermguardId } from "./identifier";
 import { type AuthorityPlane, Platform } from "./platform";
 
 const TOKEN_PATH = "/authority/v1/token";
@@ -199,7 +199,7 @@ class AuthorityTokenEndpoint implements TokenEndpoint {
       throw usage("a credential that exchanges at the token endpoint needs the Platform Plane, where the Authority Plane is read: `platformEndpoint` or PERMGUARD_PLATFORM_ENDPOINT");
     }
     const authority = await this.platform.authority();
-    const destination = Identifier.parse(this.resource);
+    const destination = PermguardId.parse(this.resource);
     if (destination.org !== authority.org || destination.partition !== authority.partition) {
       // Planes work together only inside one partition: no credential goes toward another's.
       throw usage(

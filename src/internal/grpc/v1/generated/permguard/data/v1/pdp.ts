@@ -236,8 +236,8 @@ export interface EvaluateRequest {
      */
     requestNonce?: string;
     /**
-     * The tenant the zone belongs to: `administration`, `application` or a UUID
-     * in lower case; `application` when empty. The zone and the ledger are
+     * The tenant the zone belongs to: `platform` or an Account ID, 16 decimal
+     * digits; `platform` when empty. The zone and the ledger are
      * looked for among that tenant's alone: one of another tenant is, to this
      * request, one the plane does not serve.
      *
@@ -585,8 +585,8 @@ export interface EventStore {
      */
     profile: string;
     /**
-     * The tenant the zone belongs to: `administration`, `application` or a UUID
-     * in lower case; `application` when empty. The zone and the ledger are
+     * The tenant the zone belongs to: `platform` or an Account ID, 16 decimal
+     * digits; `platform` when empty. The zone and the ledger are
      * looked for among that tenant's alone: one of another tenant is, to this
      * submission, one the plane does not serve.
      *

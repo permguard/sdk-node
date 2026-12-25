@@ -10,9 +10,9 @@
 // the vectors, `contracts/vectors/selectors.json`.
 
 import { Refusal } from "./errors";
+import { isTenant } from "./identifier";
 
 const COMPONENT = /^[A-Za-z0-9._:-]{1,128}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The Planes that hold zones, the only ones a profile is named on. */
 const ZONE_PLANES = ["control", "data"];
 
@@ -75,7 +75,7 @@ export class Resource {
 /**
  * How a selector covers: `exactly` one resource, `under` a resource and all below it (`/*`),
  * `native`, every native resource of a tenant (`…/tenant/<t>/profile/native/*`), or `every_tenant`,
- * every tenant but `administration` on a Plane (`…/tenant/*`).
+ * every tenant on a Plane, `platform` included (`…/tenant/*`).
  */
 export type SelectorForm = "exactly" | "under" | "native" | "every_tenant";
 
@@ -145,7 +145,7 @@ export class Selector {
       case "native":
         return (resource.type === "zone" || resource.type === "ledger") && resource.plane === this.at.plane && resource.tenant === this.at.tenant;
       case "every_tenant":
-        return resource.type !== "host" && resource.plane === this.at.plane && resource.tenant !== undefined && resource.tenant !== "administration";
+        return resource.type !== "host" && resource.plane === this.at.plane && resource.tenant !== undefined;
     }
   }
 
@@ -178,10 +178,6 @@ function refusing<T>(code: string, what: string, text: string, parse: () => T): 
     }
     throw error;
   }
-}
-
-function isTenant(text: string): boolean {
-  return text === "administration" || text === "application" || UUID.test(text);
 }
 
 /** A resource's parts, the Plane first; the profile checked and kept in none. */

@@ -61,7 +61,7 @@ const options = (server: Server, credential?: Credential): ClientOptions => ({
   platformEndpoint: server.platform,
   expectIdentifier: true,
 });
-// The server's development developer, `…/tenants/application/identity/developer`, whose certificate
+// The server's development developer, `…/platform/identity-pool/default/identity/developer`, whose certificate
 // the Identity Source `local` vouches for, read from the environment as an application reads it.
 const certificate = (server: Server) =>
   Credential.fromEnv({ PERMGUARD_CREDENTIAL_CERT: server.certificate, PERMGUARD_CREDENTIAL_KEY: server.key });
@@ -96,10 +96,11 @@ for (const [name, server] of [
       const missing = { ...ask("alice"), ledger: "nope" };
       assert.equal(await refusalCode(client.evaluate(missing)), "ledger_not_served");
 
-      // The tenant beside the zone: `application`, the zone's own, decides as when left out;
-      // another tenant lies outside the token's selector, so the request is refused, never decided.
-      assert.ok((await client.evaluate({ ...ask("alice"), tenant: "application" })).decision);
-      const elsewhere = { ...ask("alice"), tenant: "0198f2aa-0000-7000-8000-000000000077" };
+      // The tenant beside the zone: `platform`, the zone's own, decides as when left out;
+      // another tenant, an Account ID, lies outside the token's selector, so the request is
+      // refused, never decided.
+      assert.ok((await client.evaluate({ ...ask("alice"), tenant: "platform" })).decision);
+      const elsewhere = { ...ask("alice"), tenant: "2000000000000077" };
       assert.equal(await refusalCode(client.evaluate(elsewhere)), "forbidden");
 
       // The caller is authenticated: a nonce asks for a signed response, and the plane signs it.

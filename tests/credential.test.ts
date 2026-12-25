@@ -198,8 +198,8 @@ test("a client proves who it is with one credential, over TLS only, toward the d
   usage(() => new Client("grpc://localhost:7443", { resource: DATA_PLANE, credential }), "TLS");
   usage(() => new Client("https://localhost:7443", { credential }), "resource");
   // The resource is a data plane's identifier, in its canonical form.
-  usage(() => new Client("https://localhost:7443", { resource: "permguard://acme.com/global/eu-west-1/control-plane/billing", credential }));
-  assert.throws(() => new Client("https://localhost:7443", { resource: "permguard://ACME.com/global/eu-west-1/data-plane/billing-dp-01", credential }), (error: unknown) => {
+  usage(() => new Client("https://localhost:7443", { resource: "permguard://acme.com/global/eu-west-1/platform/control-plane/billing", credential }));
+  assert.throws(() => new Client("https://localhost:7443", { resource: "permguard://ACME.com/global/eu-west-1/platform/data-plane/billing-dp-01", credential }), (error: unknown) => {
     assert.ok(error instanceof Refusal);
     assert.equal(error.code, "invalid_argument");
     return true;
@@ -467,7 +467,7 @@ test("a token given is refused unless it is an access token bound to the key giv
   const expiredAt = new Date(endedAt * 1000).toISOString().replace(".000Z", "Z");
   try {
     for (const [extra, refusedAs, says] of [
-      [{ aud: ["permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02"] }, ["validation", Refusal.USAGE], `the token given is not for ${DATA_PLANE}: its \`aud\` names another destination`],
+      [{ aud: ["permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-02"] }, ["validation", Refusal.USAGE], `the token given is not for ${DATA_PLANE}: its \`aud\` names another destination`],
       [{ exp: endedAt }, ["authorization", "unauthenticated"], `the token given expired at ${expiredAt}: a token given is never renewed`],
     ] as const) {
       const client = new Client(plane.url, { resource: DATA_PLANE, credential: given(extra).credential, caFile: pki.caFile });
@@ -783,7 +783,7 @@ test("sec_020_a_rotated_certificate_gets_its_own_token_and_its_own_connection", 
 });
 
 test("a token the client did not ask is never sent: another destination, issuer or confirmation", async () => {
-  for (const quirks of [{ aud: "permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02" }, { iss: "https://another.test" }, { wrongConfirmation: true }]) {
+  for (const quirks of [{ aud: "permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-02" }, { iss: "https://another.test" }, { wrongConfirmation: true }]) {
     const world = await platform(quirks);
     const plane = await dataPlane(pki, "mtls");
     const client = new Client(plane.url, {
@@ -806,7 +806,7 @@ test("a token the client did not ask is never sent: another destination, issuer 
 test("expectIdentifier: the data plane's certificate names the resource, or nothing is sent", async () => {
   const world = await platform();
   const named = await dataPlane(pki, "tls");
-  const other = await dataPlane(pki, "tls", pki.issue("dp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02", { usage: "serverAuth" }));
+  const other = await dataPlane(pki, "tls", pki.issue("dp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-02", { usage: "serverAuth" }));
   const credential = Credential.fromFiles({ cert: orders.cert, key: orders.key });
   const good = new Client(named.url, { resource: DATA_PLANE, credential, caFile: pki.caFile, platformEndpoint: world.endpoint, expectIdentifier: true });
   const wrong = new Client(other.url, { resource: DATA_PLANE, credential, caFile: pki.caFile, platformEndpoint: world.endpoint, expectIdentifier: true });
@@ -815,7 +815,7 @@ test("expectIdentifier: the data plane's certificate names the resource, or noth
     const refused = await refusal(wrong.evaluate(ask));
     assert.equal(refused.errorClass, Refusal.CONFLICT);
     assert.equal(refused.code, Refusal.IDENTITY_MISMATCH);
-    assert.match(refused.message, /is not permguard:\/\/acme.com\/global\/eu-west-1\/data-plane\/billing-dp-01/);
+    assert.match(refused.message, /is not permguard:\/\/acme.com\/global\/eu-west-1\/platform\/data-plane\/billing-dp-01/);
     assert.equal(other.admitted.length + other.refusals.length, 0);
   } finally {
     good.close();
@@ -828,7 +828,7 @@ test("expectIdentifier: the data plane's certificate names the resource, or noth
 
 test("expectIdentifier over gRPC: a data plane that is not the resource is refused identity_mismatch", async () => {
   const world = await platform();
-  const other = await grpcDataPlane(pki, "tls", pki.issue("gdp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/data-plane/billing-dp-02", { usage: "serverAuth" }));
+  const other = await grpcDataPlane(pki, "tls", pki.issue("gdp-other", "DNS:localhost,URI:permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-02", { usage: "serverAuth" }));
   // With a credential, whose own handshake tells the listener's profile, and without one.
   const clients = [
     new Client(other.url, { resource: DATA_PLANE, credential: Credential.fromFiles({ cert: orders.cert, key: orders.key }), caFile: pki.caFile, platformEndpoint: world.endpoint, expectIdentifier: true }),
@@ -849,7 +849,7 @@ test("expectIdentifier over gRPC: a data plane that is not the resource is refus
 });
 
 test("a certificate names at most one Permguard ID, and holds the key of its certificate", async () => {
-  const twice = pki.issue("twice", `URI:${ORDERS},URI:permguard://acme.com/global/eu-west-1/application/other`);
+  const twice = pki.issue("twice", `URI:${ORDERS},URI:permguard://acme.com/global/eu-west-1/platform/identity-pool/default/application/other`);
   // Refused when the credential is made: its files are read then; and given with a token alike.
   usage(() => Credential.fromFiles({ cert: twice.cert, key: twice.key }), "the certificate names 2 Permguard IDs");
   usage(() => Certificate.fromPem(pki.read("twice.pem"), pki.read("twice.key")), "the certificate names 2 Permguard IDs");
@@ -890,7 +890,7 @@ test("a certificate an external PKI names by its own names asks its token with n
 test("the Platform Plane's document names the Authority Plane of its own org and partition", () => {
   const url = "https://ap.acme.test:8443";
   assert.deepEqual(authorityOf(platformDocument(url)), {
-    identifier: "permguard://acme.com/global/eu-west-1/authority-plane",
+    identifier: "permguard://acme.com/global/eu-west-1/platform/authority-plane",
     org: "acme.com",
     partition: "global",
     url,
@@ -899,8 +899,8 @@ test("the Platform Plane's document names the Authority Plane of its own org and
   for (const document of [
     { ...(platformDocument(url) as object), version: 2 },
     platformDocument("http://ap.acme.test:8443"),
-    platformDocument(url, "permguard://acme.org/global/eu-west-1/authority-plane"),
-    platformDocument(url, "permguard://acme.com/global/eu-west-1/control-plane/billing"),
+    platformDocument(url, "permguard://acme.org/global/eu-west-1/platform/authority-plane"),
+    platformDocument(url, "permguard://acme.com/global/eu-west-1/platform/control-plane/billing"),
   ]) {
     assert.throws(() => authorityOf(document), (error: unknown) => error instanceof Refusal && error.code === "malformed_response");
   }
@@ -908,7 +908,7 @@ test("the Platform Plane's document names the Authority Plane of its own org and
 
 test("the Platform Plane's document is checked as the specification asks a client: its version, org and partition, the Authority Plane's identifier, url and issuer", () => {
   const url = "https://ap.acme.test:8443";
-  const identifier = "permguard://acme.com/global/eu-west-1/authority-plane";
+  const identifier = "permguard://acme.com/global/eu-west-1/platform/authority-plane";
   const authority = { identifier, url, issuer: "https://issuer.acme.test" };
   const read = { identifier, org: "acme.com", partition: "global", url, issuer: "https://issuer.acme.test" };
   const checked = { version: 1, org: "acme.com", partition: "global", authority };
@@ -919,7 +919,7 @@ test("the Platform Plane's document is checked as the specification asks a clien
     checked,
     {
       ...checked,
-      platform: "permguard://acme.org/global/eu-west-1/audit-plane",
+      platform: "permguard://acme.org/global/eu-west-1/platform/audit-plane/default",
       infrastructure: { sources: "none" },
       audit: { identifier: 7, url: "http://audit", history: "none" },
       inventory: { identifier: "not an identifier", peer: "http://inventory" },
@@ -946,11 +946,11 @@ test("the Platform Plane's document is checked as the specification asks a clien
     [{ ...checked, authority: "https://ap.acme.test:8443" }, "it names no Authority Plane"],
     [{ ...checked, authority: noIdentifier }, "the Authority Plane's identifier is not an identifier"],
     [{ ...checked, authority: { ...authority, identifier: "not an identifier" } }, "the Authority Plane's identifier is not an identifier"],
-    [{ ...checked, authority: { ...authority, identifier: "permguard://acme.com/global/eu-west-1/audit-plane" } }, "is not an Authority Plane's"],
+    [{ ...checked, authority: { ...authority, identifier: "permguard://acme.com/global/eu-west-1/platform/audit-plane/default" } }, "is not an Authority Plane's"],
     [{ ...checked, authority: { ...authority, identifier: BILLING } }, "is not an Authority Plane's"],
     [{ ...checked, org: "acme.org" }, "an Authority Plane of another org or partition"],
     [{ ...checked, partition: "0198f2aa-0000-7000-8000-000000000010" }, "an Authority Plane of another org or partition"],
-    [{ ...checked, authority: { ...authority, identifier: "permguard://acme.org/global/eu-west-1/authority-plane" } }, "an Authority Plane of another org or partition"],
+    [{ ...checked, authority: { ...authority, identifier: "permguard://acme.org/global/eu-west-1/platform/authority-plane" } }, "an Authority Plane of another org or partition"],
     [{ ...checked, authority: { ...authority, url: "http://ap.acme.test:8443" } }, "is not https://"],
     [{ ...checked, authority: { ...authority, url: "https://" } }, "is not https://"],
     [{ ...checked, authority: { ...authority, url: "not a url" } }, "is not https://"],
@@ -988,7 +988,7 @@ test("a refresh naming another Authority Plane is another installation, never fo
   try {
     assert.equal((await client.evaluate(ask)).decision, true);
     assert.equal(held.issued.length, 1);
-    document = platformDocument(otherUrl, "permguard://acme.com/global/us-east-1/authority-plane");
+    document = platformDocument(otherUrl, "permguard://acme.com/global/us-east-1/platform/authority-plane");
     now = later(11);
     assert.equal((await client.evaluate(ask)).decision, true);
     assert.equal(held.issued.length, 2, "the token asked of the Authority Plane held");
@@ -1017,8 +1017,8 @@ test("a resource outside the Authority Plane's org and partition is refused usag
   const plane = await dataPlane(pki, "tls");
   try {
     for (const resource of [
-      "permguard://acme.com/0198f2aa-0000-7000-8000-000000000010/eu-west-1/data-plane/billing-dp-01",
-      "permguard://acme.org/global/eu-west-1/data-plane/billing-dp-01",
+      "permguard://acme.com/0198f2aa-0000-7000-8000-000000000010/eu-west-1/platform/data-plane/billing-dp-01",
+      "permguard://acme.org/global/eu-west-1/platform/data-plane/billing-dp-01",
     ]) {
       for (const credential of [Credential.fromFiles({ cert: orders.cert, key: orders.key }), Credential.fromJwtProvider(() => jwtOf({ sub: "pipeline/billing" }))]) {
         const client = new Client(plane.url, { resource, credential, caFile: pki.caFile, platformEndpoint: world.endpoint });

@@ -40,11 +40,11 @@ import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import * as pb from "../src/internal/grpc/v1/generated/permguard/data/v1/pdp";
 
-export const DATA_PLANE = "permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01";
-export const ORDERS = "permguard://acme.com/global/eu-west-1/application/orders";
+export const DATA_PLANE = "permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01";
+export const ORDERS = "permguard://acme.com/global/eu-west-1/platform/identity-pool/default/application/orders";
 export const ISSUER = "https://issuer.acme.test";
-/** The Permguard ID a JWT of the test issuer maps to: a workload of the tenant `application` (D35). */
-export const BILLING = "permguard://acme.com/global/eu-west-1/authority-plane/tenants/application/workload/billing";
+/** The Permguard ID a JWT of the test issuer maps to: a workload of the tenant `platform`'s pool `default`. */
+export const BILLING = "permguard://acme.com/global/eu-west-1/platform/identity-pool/default/workload/billing";
 const JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
 /** A JWT as an issuer of an `oidc` source writes one; its signature is the Authority Plane's to check. */
@@ -179,16 +179,16 @@ export function json(response: ServerResponse, status: number, body: unknown, he
 }
 
 /** The Platform Plane's document, naming the Authority Plane at `url`. */
-export function platformDocument(url: string, authority = "permguard://acme.com/global/eu-west-1/authority-plane"): unknown {
+export function platformDocument(url: string, authority = "permguard://acme.com/global/eu-west-1/platform/authority-plane"): unknown {
   return {
     version: 1,
-    platform: "permguard://acme.com/global/eu-west-1/platform-plane",
+    platform: "permguard://acme.com/global/eu-west-1/platform/platform-plane",
     org: "acme.com",
     partition: "global",
     infrastructure: { sources: [{ name: "local", kind: "x509" }] },
     authority: { identifier: authority, url, issuer: ISSUER },
-    audit: { identifier: "permguard://acme.com/global/eu-west-1/audit-plane", peer: url, url, history: [] },
-    inventory: { identifier: "permguard://acme.com/global/eu-west-1/inventory-plane", peer: url, url, history: [] },
+    audit: { identifier: "permguard://acme.com/global/eu-west-1/platform/audit-plane/default", peer: url, url, history: [] },
+    inventory: { identifier: "permguard://acme.com/global/eu-west-1/platform/inventory-plane/default", peer: url, url, history: [] },
     digest: "sha256:0",
   };
 }
@@ -277,7 +277,7 @@ export async function authorityPlane(pki: Pki, quirks: AuthorityQuirks = {}): Pr
       iat: now,
       exp: now + lifetime,
       jti: randomBytes(16).toString("hex"),
-      authorization_details: [{ type: "https://permguard.com/authorization-details/scope", selector: "plane/data/tenant/application/profile/native/*", actions: ["decision.evaluate"] }],
+      authorization_details: [{ type: "https://permguard.com/authorization-details/scope", selector: "plane/data/tenant/platform/profile/native/*", actions: ["decision.evaluate"] }],
       ...(cnf === undefined ? {} : { cnf }),
     };
     const head = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "at+jwt", kid: "authority.tokens:test" })).toString("base64url");

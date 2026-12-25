@@ -1,185 +1,372 @@
 // Copyright (c) 2022 Nitro Agility S.r.l.
 // SPDX-License-Identifier: Apache-2.0
 
-// Workload identifiers, their prefixes and the references below a Plane, in their one canonical
-// form (`req1-iam-community.md` Workload identifiers, Canonical form, Kinds, Resource profile,
-// Workspace remotes). Any other spelling is refused, never normalised: `invalid_argument`, with
-// the reason in prose. The SDKs share the parser's vectors, `contracts/vectors/identifiers.json`.
+// Permguard IDs, their prefixes and the references below a Plane, in their one canonical form
+// (`req2-permguard-ids.md`), read as Permguard's crate `permguard-id` reads them:
+//
+//   permguard://{org}/{partition}/{region}/{tenant}/{kind}                     a singleton
+//   permguard://{org}/{partition}/{region}/{tenant}/{kind}/{name}              an instance
+//   permguard://{org}/{partition}/{region}/{tenant}/identity-pool/{pool}/{object-kind}/{id}
+//
+// The tenant is `platform` or an Account ID of 16 digits; a kind is a singleton, never named, or an
+// instance, always named; a name, a pool and an object's id are a UUID v7 or a chosen name. Any
+// other spelling is refused, never normalised: `invalid_argument`, with the `reason` the shared
+// vectors, `contracts/vectors/identifiers.json`, write beside each refusal.
 
 import { Refusal } from "./errors";
 
 /** The scheme of a Permguard ID. */
 export const SCHEME = "permguard://";
-const MAX_BYTES = 2048;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const SEGMENT = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const CATALOG_NAME = /^[a-z][a-z0-9_-]{1,61}[a-z0-9]$/;
-const REF_SEGMENT = /^[a-z]([a-z0-9_-]{0,61}[a-z0-9])?$/;
+/** The scheme of the SPIFFE ID a Permguard ID maps to: its path under the trust domain `{org}`. */
+export const SPIFFE_SCHEME = "spiffe://";
+/** The longest identifier, prefix or reference, in bytes, as a SPIFFE ID. */
+export const MAX_BYTES = 2048;
+/** The installation's own tenant; any other is an Account ID. */
+export const PLATFORM = "platform";
+/** The segment that opens what a Plane holds of a tenant, in a reference: never a name. */
+const TENANTS = "tenants";
 
-/** What a kind takes after it: always a name, never one, or one only for a successor. */
-export type Naming = "always" | "never" | "successor";
-
-/** Every kind, always the fourth segment, with its naming and the port it owns for resolution. */
-export const KINDS: Readonly<Record<string, { naming: Naming; port?: number }>> = {
-  "platform-plane": { naming: "never", port: 11443 },
-  "authority-plane": { naming: "never", port: 8443 },
-  "audit-plane": { naming: "successor", port: 9443 },
-  "inventory-plane": { naming: "successor", port: 10443 },
-  "control-plane": { naming: "always", port: 6443 },
-  "data-plane": { naming: "always", port: 7443 },
-  host: { naming: "always" },
-  application: { naming: "always" },
-  "tenant-plane": { naming: "never" },
-  /** An unfederated Host: named by its host_id, as a Host is, and admitted nowhere a Host is. */
-  "infrastructure-host": { naming: "always" },
-};
-
-const PRINCIPALS = ["identity", "workload"];
-/** The Planes a reference starts from: those that hold what a tenant owns. */
-const REFERENCED = ["authority-plane", "audit-plane", "inventory-plane", "control-plane", "data-plane"];
+/** Whether a kind's identifier takes a name: a singleton, one per partition, never; an instance always. */
+export type Naming = "always" | "never";
 
 /**
- * A workload's identifier, `permguard://{org}/{partition}/{region}/{kind}[/{name}]`, a principal,
- * `…/authority-plane/tenants/{tenant}/{principal}/{name}`, or a tenant's application,
- * `…/application/tenants/{tenant}/{name}`.
+ * Every kind, always the fifth segment: its naming, the port it owns for resolution, and whether it
+ * is only ever the tenant `platform`'s, as every kind but a Control Plane, a Data Plane and an
+ * identity pool is.
  */
-export class Identifier {
+export const KINDS: Readonly<Record<string, { naming: Naming; port?: number; platformOnly: boolean }>> = {
+  "platform-plane": { naming: "never", port: 11443, platformOnly: true },
+  "authority-plane": { naming: "never", port: 8443, platformOnly: true },
+  "audit-plane": { naming: "always", port: 9443, platformOnly: true },
+  "inventory-plane": { naming: "always", port: 10443, platformOnly: true },
+  "control-plane": { naming: "always", port: 6443, platformOnly: false },
+  "data-plane": { naming: "always", port: 7443, platformOnly: false },
+  host: { naming: "always", platformOnly: true },
+  "identity-pool": { naming: "always", platformOnly: false },
+  "tenant-plane": { naming: "never", platformOnly: true },
+  /** An unfederated Host: named by its host_id, as a Host is, and admitted nowhere a Host is. */
+  "infrastructure-host": { naming: "always", platformOnly: true },
+};
+
+/**
+ * What an identity pool holds, the seventh segment: every object kind of the grammar, Community's
+ * four first, then Enterprise's. Every one is parsed; which a product serves is the product's.
+ */
+export const OBJECT_KINDS: readonly string[] = [
+  "identity",
+  "workload",
+  "application",
+  "identity-source",
+  "group",
+  "role",
+  "permission",
+  "service-catalog",
+  "ai-gateway",
+  "model",
+  "mcp-gateway",
+  "mcp-server",
+  "tool",
+];
+/** The object kinds Community serves. */
+export const COMMUNITY_OBJECT_KINDS: readonly string[] = OBJECT_KINDS.slice(0, 4);
+
+/** Why a text is refused, by the stable token Permguard's vectors write beside each refusal. */
+export const REASONS = {
+  too_long: "it is longer than 2048 bytes",
+  scheme: "it starts with `permguard://`, in lower case",
+  spiffe_scheme: "it starts with `spiffe://`, in lower case",
+  encoded: "percent-encoding is refused, never decoded",
+  wildcard: "`*` is refused everywhere: nothing holds a wildcard",
+  query_or_fragment: "a query or a fragment is refused",
+  org: "the org is a DNS name in lower-case ASCII, with no port, no user and no trailing dot",
+  empty_segment: "an empty segment is refused",
+  trailing_slash: "it never ends with `/`: a prefix does",
+  missing_slash: "a prefix ends with `/`: without it an entry is one identifier",
+  segment: "a region is `[a-z0-9-]`, 1 to 63 characters, not starting with `-`",
+  partition: "the partition is `global` or a UUID in lower case with hyphens",
+  tenant: "a tenant is `platform` or an Account ID, exactly 16 decimal digits, the first not `0`",
+  no_tenant: "the fourth segment is the tenant, `platform` or an Account ID, and the kind the fifth",
+  kind: `the fifth segment is a kind: ${Object.keys(KINDS).join(", ")}`,
+  platform_kind: "only a Control Plane, a Data Plane and an identity pool are of an Account ID",
+  pool_required: "an identity pool always has its pool, `default` in Community",
+  object_kind: `an object kind is ${OBJECT_KINDS.join(", ")}`,
+  object_id_required: "an object kind is always followed by its id",
+  object_outside_pool: "an object kind follows only `identity-pool/{pool}`",
+  host_name: "a Host's name is its host_id, a UUID v7 in lower case",
+  name_required: "a Control, Data, Audit or Inventory Plane and a Host, federated or not, always have a name",
+  name_refused: "the Platform, Authority and Tenant Plane are one per partition and take no name",
+  name: "a name, a pool or an id is a UUID v7, or a chosen name: `[a-z0-9]`, then `[a-z0-9-]`, 1 to 63 characters, ending with a letter or a digit",
+  name_uuid: "a name shaped as a UUID is a UUID v7 in lower case: version 7, the RFC variant",
+  tenants_name: "`tenants` is never a name: it opens what a Plane holds of a tenant",
+  covers_nothing: "no identifier lies below it",
+  not_a_plane: "a reference starts with the identifier of an Authority, Audit, Inventory, Control or Data Plane",
+  profile_required: "a zone follows the resource profile, `profile/native`",
+  profile_other: "the resource profile is `native`, and nothing else",
+  profile_not_here: "only a Control or Data Plane takes a resource profile",
+  catalog_name: "a zone or a ledger is a catalog name or an id, a UUID in lower case with hyphens",
+  ref_name: "a ref is `/`-separated segments of `a-z 0-9 - _`, each starting with a letter and ending with a letter or a digit",
+  shape: "its segments are not one of the forms it takes",
+} as const;
+
+/** The stable token of a refusal, `Refusal.reason`. */
+export type Reason = keyof typeof REASONS;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const GUID_SHAPE = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+const SEGMENT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const CHOSEN_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const ACCOUNT_ID = /^[1-9][0-9]{15}$/;
+const CATALOG_NAME = /^[a-z][a-z0-9_-]{1,61}[a-z0-9]$/;
+const REF_SEGMENT = /^[a-z]([a-z0-9_-]{0,61}[a-z0-9])?$/;
+/** The Planes a reference starts from: those that hold what a tenant owns. */
+const REFERENCED = ["authority-plane", "audit-plane", "inventory-plane", "control-plane", "data-plane"];
+const HOST_KINDS = ["host", "infrastructure-host"];
+
+/** A name, a pool or an id: a UUID v7 in its one spelling, or a chosen name, never shaped as a UUID. */
+export class Name {
+  private constructor(readonly text: string) {}
+
+  /** The name `text` spells, refused `invalid_argument` unless it is one. */
+  static parse(text: string): Name {
+    return reading("a name", text, () => {
+      check(typeof text === "string", "name");
+      return new Name(name(text));
+    });
+  }
+
+  /** Whether the name is a UUID v7, rather than a chosen name. */
+  get isUuid(): boolean {
+    return uuidShaped(this.text);
+  }
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+/** `{org}/{partition}/{region}`: where a resource was created, the first three segments of its Permguard ID. */
+export class Scope {
+  constructor(
+    readonly org: string,
+    readonly partition: string,
+    readonly region: string,
+  ) {
+    reading("a scope", `${org}/${partition}/${region}`, () => {
+      check(typeof org === "string" && isOrg(org), "org");
+      check(typeof partition === "string" && isPartition(partition), "partition");
+      check(typeof region === "string" && SEGMENT.test(region), "segment");
+    });
+  }
+}
+
+/**
+ * A Plane, a Host, an identity pool, or an object of a pool:
+ * `permguard://{org}/{partition}/{region}/{tenant}/{kind}[/{name}[/{object-kind}/{id}]]`. Read with
+ * `parse` or made with `singleton`, `instance`, `identityPool` or `poolObject`, which refuse what
+ * the parser refuses.
+ */
+export class PermguardId {
   private constructor(
     readonly org: string,
     readonly partition: string,
     readonly region: string,
+    /** Always present: `platform` or an Account ID. */
+    readonly tenant: string,
     readonly kind: string,
-    /** A principal's tenant, or a tenant's application's. */
-    readonly tenant: string | undefined,
-    /** A principal's: `identity`, a person, or `workload`, a tenant's automation (D35). */
-    readonly principal: string | undefined,
-    /** None for the kinds one per partition, but an Audit or Inventory Plane's successor. */
+    /** The sixth segment: an instance's name, or the pool of an `identity-pool`; a singleton has none. */
     readonly name: string | undefined,
+    /** Only below `identity-pool/{pool}`. */
+    readonly objectKind: string | undefined,
+    /** Only below `identity-pool/{pool}`: a chosen name or a UUID v7. */
+    readonly objectId: string | undefined,
   ) {}
 
-  /** The identifier `text` spells, refused `invalid_argument` unless it is canonical. */
-  static parse(text: string): Identifier {
-    return refusing("an identifier", text, () => {
-      const { org, path } = front(text);
-      refuse(path === undefined, "an identifier names a partition, a region and a kind");
-      refuse(path!.endsWith("/"), "an identifier ends with no `/`: with one it is a prefix");
-      return Identifier.of(org, path!.split("/"));
+  /** The Permguard ID `text` spells, refused `invalid_argument` unless it is canonical. */
+  static parse(text: string): PermguardId {
+    return reading("an identifier", text, () => {
+      const { org, path } = split(text, SCHEME, "scheme");
+      check(path !== undefined, "shape");
+      check(!path!.endsWith("/"), "trailing_slash");
+      return PermguardId.read(org, segments(path!));
     });
   }
 
-  /** The identifier of `org` whose segments after it are `segments`. */
-  private static of(org: string, segments: string[]): Identifier {
-    refuse(segments.length < 3 || segments.includes(""), "a partition, a region and a kind, with no empty segment");
-    const [partition, region, kind, ...tail] = segments;
-    refuse(!isPartition(partition), "a partition is `global` or a UUID in lower case");
-    refuse(!SEGMENT.test(region), "a region is `[a-z0-9-]`, 1 to 63 characters, not starting with `-`");
-    refuse(!(kind in KINDS), `\`${kind}\` is not a kind`);
-    const naming = KINDS[kind].naming;
-    const make = (tenant?: string, principal?: string, name?: string) =>
-      new Identifier(org, partition, region, kind, tenant, principal, name);
-    if (kind === "authority-plane" && tail.length === 4) {
-      refuse(tail[0] !== "tenants" || !isTenant(tail[1]), "a principal names its tenant: `tenants/{tenant}`");
-      refuse(!PRINCIPALS.includes(tail[2]), "a principal is `identity` or `workload`");
-      refuse(!isName(tail[3]), "a principal's name is `[a-z0-9-]`, 1 to 63 characters, never `tenants`");
-      return make(tail[1], tail[2], tail[3]);
-    }
-    if (kind === "application" && tail.length === 3) {
-      refuse(tail[0] !== "tenants" || !isTenant(tail[1]), "a tenant's application names its tenant: `tenants/{tenant}`");
-      refuse(tail[1] === "administration", "`administration` has no applications");
-      refuse(!isName(tail[2]), "an application's name is `[a-z0-9-]`, 1 to 63 characters, never `tenants`");
-      return make(tail[1], undefined, tail[2]);
-    }
-    if (tail.length === 0) {
-      refuse(naming === "always", `a ${kind} always has a name`);
-      return make();
-    }
-    refuse(naming === "never", `the ${kind} is one per partition: it takes no name`);
-    refuse(tail.length !== 1 || !isName(tail[0]), "one name after the kind, `[a-z0-9-]`, 1 to 63 characters, never `tenants`");
-    refuse(
-      (kind === "host" || kind === "infrastructure-host") && !UUID.test(tail[0]),
-      "a Host's name is its host_id, a UUID in lower case",
-    );
-    return make(undefined, undefined, tail[0]);
+  /**
+   * Reads the SPIFFE ID of a Permguard ID, `spiffe://{org}/{partition}/{region}/{tenant}/…`; any
+   * other SPIFFE ID is refused: it maps to a Permguard ID only through an Identity Source's rules.
+   */
+  static fromSpiffe(text: string): PermguardId {
+    return reading("the SPIFFE ID of a Permguard ID", text, () => {
+      check(typeof text === "string", "shape");
+      check(Buffer.byteLength(text) <= MAX_BYTES, "too_long");
+      check(text.startsWith(SPIFFE_SCHEME), "spiffe_scheme");
+      return within(() => PermguardId.parse(SCHEME + text.slice(SPIFFE_SCHEME.length)));
+    });
   }
 
-  /** The segments after the partition: what a prefix is matched against. */
-  get path(): string[] {
-    const path = [this.region, this.kind];
-    if (this.tenant !== undefined) path.push("tenants", this.tenant);
-    if (this.principal !== undefined) path.push(this.principal);
-    if (this.name !== undefined) path.push(this.name);
-    return path;
+  /** The Platform, Authority or Tenant Plane of `scope`, the tenant `platform`'s; refused for an instance's kind. */
+  static singleton(scope: Scope, kind: string): PermguardId {
+    return PermguardId.ofParts(scope, PLATFORM, kind, []);
+  }
+
+  /**
+   * A Control, Data, Audit or Inventory Plane, a Host or an identity pool of `tenant`, named `name`;
+   * refused for a singleton, for a kind only `platform` has under an Account ID, and for a Host's
+   * name that is not a UUID v7.
+   */
+  static instance(scope: Scope, tenant: string, kind: string, name: string | Name): PermguardId {
+    return PermguardId.ofParts(scope, tenant, kind, [name]);
+  }
+
+  /** The identity pool `pool` of `tenant`. */
+  static identityPool(scope: Scope, tenant: string, pool: string | Name): PermguardId {
+    return PermguardId.ofParts(scope, tenant, "identity-pool", [pool]);
+  }
+
+  /** The object `id` of kind `objectKind` in the pool `pool` of `tenant`. */
+  static poolObject(scope: Scope, tenant: string, pool: string | Name, objectKind: string, id: string | Name): PermguardId {
+    return PermguardId.ofParts(scope, tenant, "identity-pool", [pool, objectKind, id]);
+  }
+
+  /** The identifier these parts write, each part checked first, then refused as the parser refuses its text. */
+  private static ofParts(scope: Scope, tenant: string, kind: string, after: (string | Name)[]): PermguardId {
+    const parts = after.map(String);
+    const text =
+      scope instanceof Scope ? `${SCHEME}${[scope.org, scope.partition, scope.region, tenant, kind, ...parts].join("/")}` : String(scope);
+    reading("an identifier", text, () => {
+      check(scope instanceof Scope, "shape");
+      check(typeof tenant === "string" && isTenant(tenant), "tenant");
+      check(kind in KINDS, "kind");
+      if (kind === "identity-pool" && parts.length === 3) check(OBJECT_KINDS.includes(parts[1]), "object_kind");
+      parts.forEach(name);
+    });
+    return PermguardId.parse(text);
+  }
+
+  /** `{org}/{partition}/{region}`: where the resource was created. */
+  get scope(): Scope {
+    return new Scope(this.org, this.partition, this.region);
+  }
+
+  /** The pool, only under `identity-pool`. */
+  get pool(): string | undefined {
+    return this.kind === "identity-pool" ? this.name : undefined;
+  }
+
+  /** The identifier this one lies below: a pool object's pool. A Plane, a Host and a pool lie below none. */
+  get parent(): PermguardId | undefined {
+    if (this.objectKind === undefined) return undefined;
+    return PermguardId.parse(`${SCHEME}${[this.org, this.partition, this.region, this.tenant, this.kind, this.name].join("/")}`);
+  }
+
+  /** The SPIFFE ID of this Permguard ID: its path under the trust domain `{org}`. */
+  toSpiffe(): string {
+    return SPIFFE_SCHEME + this.toString().slice(SCHEME.length);
+  }
+
+  equals(other: PermguardId): boolean {
+    return this.toString() === other.toString();
   }
 
   toString(): string {
-    return `${SCHEME}${this.org}/${this.partition}/${this.path.join("/")}`;
+    const after = [this.name, this.objectKind, this.objectId].filter((part) => part !== undefined);
+    return `${SCHEME}${[this.org, this.partition, this.region, this.tenant, this.kind, ...after].join("/")}`;
+  }
+
+  /** The identifier `parts` spell after the org, or why they spell none. */
+  private static read(org: string, parts: string[]): PermguardId {
+    check(parts.length >= 3, "shape");
+    const [partition, region, tenant, ...rest] = parts;
+    check(isPartition(partition), "partition");
+    check(SEGMENT.test(region), "segment");
+    tenantOf(tenant);
+    check(rest.length > 0, "shape");
+    const [kind, ...tail] = [kindOf(rest[0], tenant), ...rest.slice(1)];
+    const naming = KINDS[kind].naming;
+    let nameOrPool: string | undefined;
+    let objectKind: string | undefined;
+    let objectId: string | undefined;
+    if (kind === "identity-pool") {
+      check(tail.length > 0, "pool_required");
+      if (tail.length === 2) throw new Refused(OBJECT_KINDS.includes(tail[1]) ? "object_id_required" : "object_kind");
+      check(tail.length === 1 || tail.length === 3, "shape");
+      nameOrPool = name(tail[0]);
+      if (tail.length === 3) {
+        check(OBJECT_KINDS.includes(tail[1]), "object_kind");
+        objectKind = tail[1];
+        objectId = name(tail[2]);
+      }
+    } else if (tail.length === 0) {
+      check(naming === "never", "name_required");
+    } else if (naming === "never") {
+      throw new Refused("name_refused");
+    } else if (tail.length === 1) {
+      // A Host's name is its host_id: refused as that, whatever else is wrong with it.
+      if (HOST_KINDS.includes(kind)) check(uuidShaped(tail[0]) && UUID_V7.test(tail[0]), "host_name");
+      nameOrPool = name(tail[0]);
+    } else {
+      throw new Refused(OBJECT_KINDS.includes(tail[1]) ? "object_outside_pool" : "shape");
+    }
+    return new PermguardId(org, partition, region, tenant, kind, nameOrPool, objectKind, objectId);
   }
 }
 
-/** A prefix of identifiers: whole segments, ending with `/`, reaching at least the partition. */
-export class Prefix {
+/**
+ * Whole segments ending with `/`, covering every Permguard ID strictly below them, never part of a
+ * name: `…/platform/data-plane/` covers every Data Plane of `platform`. A prefix reaches at least the
+ * partition, and covers at least one identifier.
+ */
+export class PermguardIdPrefix {
   private constructor(
     readonly org: string,
     readonly partition: string,
-    /** The segments after the partition, the region first. */
+    /** The segments after the partition: the region, the tenant, the kind, the pool, the object kind. */
     readonly segments: readonly string[],
   ) {}
 
   /** The prefix `text` spells, refused `invalid_argument` unless it is canonical. */
-  static parse(text: string): Prefix {
-    return refusing("a prefix", text, () => {
-      const { org, path } = front(text);
-      refuse(path === undefined || path === "" || path === "/", "a prefix reaches at least the partition");
-      refuse(!path!.endsWith("/"), "a prefix ends with `/`: without one it is an identifier");
-      const segments = path!.slice(0, -1).split("/");
-      refuse(segments.includes(""), "an empty segment");
-      refuse(!isPartition(segments[0]), "a partition is `global` or a UUID in lower case");
-      refuse(
-        !segments.slice(1).every((segment) => SEGMENT.test(segment)),
-        "a segment is `[a-z0-9-]`, 1 to 63 characters, not starting with `-`",
-      );
-      if (segments.length >= 3) {
-        const [kind, ...tail] = segments.slice(2);
-        refuse(!(kind in KINDS), `\`${kind}\` is not a kind`);
-        // Some identifier of the kind holds more segments than the prefix, starting with them.
-        refuse(KINDS[kind].naming === "never" && kind !== "authority-plane", `nothing lies below the ${kind}: it is one per partition`);
-        if (tail.length > 0) {
-          refuse(
-            (kind !== "application" && kind !== "authority-plane") || tail[0] !== "tenants",
-            `nothing lies below this ${kind}'s identifier`,
-          );
-          if (tail.length >= 2) {
-            refuse(!isTenant(tail[1]), `\`${tail[1]}\` is not a tenant`);
-            if (kind === "application") {
-              refuse(tail[1] === "administration", "`administration` has no applications");
-              refuse(tail.length !== 2, "nothing lies below an application's identifier");
-            } else {
-              refuse(
-                !(tail.length === 2 || (tail.length === 3 && PRINCIPALS.includes(tail[2]))),
-                "a principal is `identity` or `workload`, and nothing lies below one",
-              );
-            }
-          }
-        }
-      }
-      return new Prefix(org, segments[0], segments.slice(1));
+  static parse(text: string): PermguardIdPrefix {
+    return reading("a prefix", text, () => {
+      const { org, path } = split(text, SCHEME, "scheme");
+      check(text.endsWith("/"), "missing_slash");
+      const whole = path !== undefined && path.endsWith("/") ? path.slice(0, -1) : "";
+      check(whole !== "", "shape");
+      const [partition, ...below] = segments(whole);
+      check(isPartition(partition), "partition");
+      coversSome(below);
+      return new PermguardIdPrefix(org, partition, below);
     });
   }
 
-  /** Whether the prefix covers `identifier`, segment by segment, never part of a name. */
-  covers(identifier: Identifier): boolean {
-    const path = identifier.path;
-    return (
-      this.org === identifier.org &&
-      this.partition === identifier.partition &&
-      path.length > this.segments.length &&
-      this.segments.every((segment, at) => path[at] === segment)
-    );
+  get region(): string | undefined {
+    return this.segments[0];
+  }
+
+  /** The tenant, when the prefix reaches it: none for a prefix above it, which covers every tenant. */
+  get tenant(): string | undefined {
+    return this.segments[1];
+  }
+
+  get kind(): string | undefined {
+    return this.segments[2];
+  }
+
+  get pool(): string | undefined {
+    return this.segments[3];
+  }
+
+  get objectKind(): string | undefined {
+    return this.segments[4];
+  }
+
+  /** Whether `identifier` lies below this prefix, segment by segment, never part of a name. */
+  covers(identifier: PermguardId): boolean {
+    return identifier.toString().startsWith(this.toString());
   }
 
   toString(): string {
-    return `${SCHEME}${this.org}/${[this.partition, ...this.segments].join("/")}/`;
+    return `${SCHEME}${[this.org, this.partition, ...this.segments].join("/")}/`;
   }
 }
 
@@ -191,7 +378,7 @@ export class Prefix {
  */
 export class Reference {
   private constructor(
-    readonly identifier: Identifier,
+    readonly identifier: PermguardId,
     readonly tenant: string,
     /** A zone's catalog name or id. */
     readonly zone: string | undefined,
@@ -203,60 +390,47 @@ export class Reference {
 
   /** The reference `text` spells, refused `invalid_argument` unless it is canonical. */
   static parse(text: string): Reference {
-    return refusing("a reference", text, () => {
-      const { org, path: whole } = front(text);
-      refuse(whole === undefined, "a reference names a Plane and a tenant");
-      const at = whole!.indexOf("@");
-      const path = at < 0 ? whole! : whole!.slice(0, at);
-      const ref = at < 0 ? undefined : whole!.slice(at + 1);
-      refuse(path.endsWith("/"), "a reference ends with no `/`");
-      const segments = path.split("/");
-      refuse(
-        segments.length < 3 || !REFERENCED.includes(segments[2]),
-        "a reference starts with the identifier of an Authority, Audit, Inventory, Control or Data Plane",
-      );
-      const kind = segments[2];
-      // A Control or Data Plane always has a name, the Authority Plane never, and an Audit or
-      // Inventory Plane only as a successor.
-      const named =
-        kind === "control-plane" || kind === "data-plane"
-          ? 1
-          : kind !== "authority-plane" && segments.length > 3 && segments[3] !== "tenants"
-            ? 1
-            : 0;
-      const identifier = Identifier.parse(`${SCHEME}${org}/${segments.slice(0, 3 + named).join("/")}`);
-      const below = segments.slice(3 + named);
-      refuse(below.length < 2 || below[0] !== "tenants", "a reference names a tenant: `tenants/{tenant}`");
-      refuse(!isTenant(below[1]), `\`${below[1]}\` is not a tenant`);
-      const after = below.slice(2);
+    return reading("a reference", text, () => {
+      const { identifier, below } = leadingIdentifier(text);
+      const at = below.indexOf("@");
+      const path = at < 0 ? below : below.slice(0, at);
+      const ref = at < 0 ? undefined : below.slice(at + 1);
+      check(!path.endsWith("/"), "trailing_slash");
+      const kind = identifier.kind;
+      check(REFERENCED.includes(kind), "not_a_plane");
+      check(path.startsWith("/"), "shape");
+      const parts = segments(path.slice(1));
+      check(parts.length >= 2 && parts[0] === TENANTS, "shape");
+      check(isTenant(parts[1]), "tenant");
+      const after = parts.slice(2);
+      const holdsZones = kind === "control-plane" || kind === "data-plane";
       let zone: string | undefined;
       let ledger: string | undefined;
       if (after.length > 0) {
         // Only a Control or Data Plane holds zones, each under `profile/native`, and only a
         // Control Plane a zone's ledgers (Resource profile).
-        refuse(kind !== "control-plane" && kind !== "data-plane", `the ${kind} stops at the tenant`);
-        refuse(after[0] !== "profile", "a zone follows the resource profile, `profile/native`");
-        refuse(after[1] !== "native", "`native` is the one resource profile");
-        refuse(!(after.length === 4 || after.length === 6) || after[2] !== "zones", "the profile is followed by `zones/{zone}`");
-        zone = catalog(after[3], "zone");
-        if (after.length === 6) {
-          refuse(kind !== "control-plane" || after[4] !== "ledgers", "ledgers lie only below a Control Plane's zone");
-          ledger = catalog(after[5], "ledger");
+        check(holdsZones || after[0] !== "profile", "profile_not_here");
+        check(!(holdsZones && after[0] === "zones"), "profile_required");
+        check(!(after[0] === "profile" && after.length > 1 && after[1] !== "native"), "profile_other");
+        check(holdsZones && after[0] === "profile" && after[1] === "native" && after[2] === "zones", "shape");
+        if (after.length === 4) {
+          zone = catalog(after[3]);
+        } else {
+          check(kind === "control-plane" && after.length === 6 && after[4] === "ledgers", "shape");
+          zone = catalog(after[3]);
+          ledger = catalog(after[5]);
         }
       }
       if (ref !== undefined) {
-        refuse(ledger === undefined, "a ref follows a ledger");
-        refuse(
-          ref.length === 0 || ref.length > 255 || !ref.split("/").every((segment) => REF_SEGMENT.test(segment)),
-          "a ref is lower-case segments of `[a-z0-9_-]`, at most 255 characters",
-        );
+        check(ledger !== undefined, "shape");
+        check(ref.length > 0 && ref.length <= 255 && ref.split("/").every((segment) => REF_SEGMENT.test(segment)), "ref_name");
       }
-      return new Reference(identifier, below[1], zone, ledger, ref);
+      return new Reference(identifier, parts[1], zone, ledger, ref);
     });
   }
 
   /** The reference written from its parts, refused as a parsed one is. */
-  static of(parts: { identifier: Identifier | string; tenant: string; zone?: string; ledger?: string; ref?: string }): Reference {
+  static of(parts: { identifier: PermguardId | string; tenant: string; zone?: string; ledger?: string; ref?: string }): Reference {
     return Reference.parse(write(String(parts.identifier), parts));
   }
 
@@ -267,66 +441,153 @@ export class Reference {
 
 /** A reference's text, from its parts. */
 function write(identifier: string, parts: { tenant: string; zone?: string; ledger?: string; ref?: string }): string {
-  let text = `${identifier}/tenants/${parts.tenant}`;
+  let text = `${identifier}/${TENANTS}/${parts.tenant}`;
   if (parts.zone !== undefined) text += `/profile/native/zones/${parts.zone}`;
   if (parts.ledger !== undefined) text += `/ledgers/${parts.ledger}`;
   if (parts.ref !== undefined) text += `@${parts.ref}`;
   return text;
 }
 
-class Refused extends Error {}
-
-function refuse(condition: boolean, why: string): void {
-  if (condition) throw new Refused(why);
+/** Why a text is not the form it was read as. */
+class Refused extends Error {
+  constructor(readonly reason: Reason) {
+    super(reason);
+  }
 }
 
-/** Runs `parse`, a refusal turned into the `invalid_argument` the Planes answer. */
-function refusing<T>(what: string, text: string, parse: () => T): T {
+function check(condition: boolean, reason: Reason): void {
+  if (!condition) throw new Refused(reason);
+}
+
+/** Runs `read`, a refusal turned into the `invalid_argument` of `what` with its reason. */
+function reading<T>(what: string, text: string, read: () => T): T {
   try {
-    return parse();
+    return read();
   } catch (error) {
-    if (error instanceof Refused) {
-      throw new Refusal("validation", "invalid_argument", `${JSON.stringify(text)} is not ${what}: ${error.message}`);
-    }
+    if (!(error instanceof Refused)) throw error;
+    const message =
+      error.reason === "too_long" && typeof text === "string"
+        ? // Never quoted back whole: the bound is what keeps a log line short.
+          `${what} of ${Buffer.byteLength(text)} bytes is refused: ${REASONS.too_long}`
+        : `${JSON.stringify(text)} is not ${what}: ${REASONS[error.reason]}`;
+    throw new Refusal("validation", "invalid_argument", message, { reason: error.reason });
+  }
+}
+
+/** Runs `read`, which reads another form, its refusal the reason of the form being read. */
+function within<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof Refusal && error.reason !== undefined) throw new Refused(error.reason as Reason);
     throw error;
   }
 }
 
 function isOrg(text: string): boolean {
   const labels = text.split(".");
-  return text.length <= 253 && labels.every((label) => LABEL.test(label)) && !/^[0-9]+$/.test(labels[labels.length - 1]);
+  return text.length <= 253 && labels.every((label) => CHOSEN_NAME.test(label)) && !/^[0-9]+$/.test(labels[labels.length - 1]);
 }
 
 function isPartition(text: string): boolean {
   return text === "global" || UUID.test(text);
 }
 
-function isTenant(text: string): boolean {
-  return text === "administration" || text === "application" || UUID.test(text);
+/** @internal Whether `text` is a tenant: `platform` or an Account ID, 16 decimal digits, the first not `0`. */
+export function isTenant(text: string): boolean {
+  return text === PLATFORM || ACCOUNT_ID.test(text);
 }
 
-function isName(text: string): boolean {
-  return text !== "tenants" && SEGMENT.test(text);
+/** Whether `text` has a UUID's shape: 36 bytes with hyphens at 8, 13, 18 and 23. */
+function uuidShaped(text: string): boolean {
+  const bytes = Buffer.from(text);
+  return bytes.length === 36 && [8, 13, 18, 23].every((at) => bytes[at] === 0x2d);
 }
 
-/** The org and the path after it: the checks every form shares. */
-function front(text: string): { org: string; path: string | undefined } {
-  refuse(typeof text !== "string", "not text");
-  refuse(Buffer.byteLength(text) > MAX_BYTES, `longer than ${MAX_BYTES} bytes`);
-  refuse(!text.startsWith(SCHEME), "the scheme is `permguard://`, in lower case");
-  const rest = text.slice(SCHEME.length);
-  refuse(/[%*?#]/.test(rest), "no `%`, `*`, query or fragment");
+/** `text` if it is a name: a UUID v7 in its one spelling, or a chosen name. */
+function name(text: string): string {
+  check(Buffer.byteLength(text) <= MAX_BYTES, "too_long");
+  check(text !== TENANTS, "tenants_name");
+  if (uuidShaped(text)) {
+    check(UUID_V7.test(text), "name_uuid");
+    return text;
+  }
+  check(CHOSEN_NAME.test(text), "name");
+  return text;
+}
+
+/** The fourth segment: a tenant. A kind there, or the kind `application` of before, is the form before Permguard IDs. */
+function tenantOf(text: string): string {
+  check(isTenant(text), text in KINDS || text === "application" ? "no_tenant" : "tenant");
+  return text;
+}
+
+/** The fifth segment: a kind, of `tenant` when the kind is only ever `platform`'s. */
+function kindOf(text: string, tenant: string): string {
+  check(text in KINDS, "kind");
+  check(!KINDS[text].platformOnly || tenant === PLATFORM, "platform_kind");
+  return text;
+}
+
+/** The org and the path after it, once the checks every form shares have passed. */
+function split(text: string, scheme: string, wrongScheme: Reason): { org: string; path: string | undefined } {
+  check(typeof text === "string", "shape");
+  check(Buffer.byteLength(text) <= MAX_BYTES, "too_long");
+  check(text.startsWith(scheme), wrongScheme);
+  const rest = text.slice(scheme.length);
+  check(!rest.includes("%"), "encoded");
+  check(!rest.includes("*"), "wildcard");
+  check(!rest.includes("?") && !rest.includes("#"), "query_or_fragment");
   const slash = rest.indexOf("/");
   const org = slash < 0 ? rest : rest.slice(0, slash);
-  refuse(!isOrg(org), "the org is a DNS name in lower case ASCII, with no port, user or trailing dot");
+  check(isOrg(org), "org");
   return { org, path: slash < 0 ? undefined : rest.slice(slash + 1) };
 }
 
+function segments(path: string): string[] {
+  const parts = path.split("/");
+  check(!parts.includes(""), "empty_segment");
+  return parts;
+}
+
+/** Whether the segments after a prefix's partition can be followed by more of some identifier. */
+function coversSome(below: string[]): void {
+  if (below.length === 0) return;
+  check(SEGMENT.test(below[0]), "segment");
+  if (below.length === 1) return;
+  const tenant = tenantOf(below[1]);
+  if (below.length === 2) return;
+  const kind = kindOf(below[2], tenant);
+  const tail = below.slice(3);
+  if (tail.length === 0) {
+    check(KINDS[kind].naming === "always", "covers_nothing");
+    return;
+  }
+  check(kind === "identity-pool" && tail.length <= 2, "covers_nothing");
+  name(tail[0]);
+  if (tail.length === 2) check(OBJECT_KINDS.includes(tail[1]), "object_kind");
+}
+
+/**
+ * The Permguard ID `text` starts with, and what follows it: it ends after the kind for a singleton,
+ * after the name for an instance, after the pool under `identity-pool`.
+ */
+function leadingIdentifier(text: string): { identifier: PermguardId; below: string } {
+  const { org, path } = split(text, SCHEME, "scheme");
+  check(path !== undefined, "shape");
+  const every = path!.split("/");
+  check(every.length >= 4, "shape");
+  // The tenant is read first, so that a text of the form before Permguard IDs is refused for it.
+  tenantOf(every[2]);
+  check(every[3] in KINDS, "kind");
+  const own = every.slice(0, KINDS[every[3]].naming === "never" ? 4 : 5);
+  check(!own.includes(""), "empty_segment");
+  const identifier = within(() => PermguardId.parse(`${SCHEME}${org}/${own.join("/")}`));
+  return { identifier, below: path!.slice(own.join("/").length) };
+}
+
 /** A zone's or a ledger's name or id: a UUID in lower case, or a name the catalog accepts. */
-function catalog(text: string, what: string): string {
-  refuse(
-    !UUID.test(text) && !CATALOG_NAME.test(text),
-    `a ${what} is an id in lower case or a catalog name: a letter, then \`[a-z0-9_-]\`, 3 to 63 characters`,
-  );
+function catalog(text: string): string {
+  check(UUID.test(text) || (CATALOG_NAME.test(text) && !GUID_SHAPE.test(text)), "catalog_name");
   return text;
 }

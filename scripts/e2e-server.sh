@@ -8,13 +8,13 @@
 # `client_auth: credential`), where it is bound to the certificate. Nothing is decided without a
 # token: the development grant of `decision.evaluate` to everybody is taken out of both.
 #
-# In each it publishes a ledger `e2e/policies` of the tenant `application` that permits
+# In each it publishes a ledger `e2e/policies` of the tenant `platform` that permits
 # `User:alice` to `read` and nothing else, as the development people the Identity Source `local`
-# proves, `administrator` of the tenant `administration` and `developer` of the tenant
-# `application`, each with its certificate as its credential, with the CLI's `authority identities
-# permissions attach`. It waits until each data plane decides with the ledger, writes what the
-# end-to-end tests need to `e2e.json` in the directory it works in, and prints that directory;
-# `scripts/e2e-server.sh stop <directory>` stops both servers.
+# proves, `administrator` of type `administration` and `developer` of type `application`, both of
+# the tenant `platform`, each with its certificate as its credential, with the CLI's `authority
+# identities permissions attach`. It waits until each data plane decides with the ledger, writes
+# what the end-to-end tests need to `e2e.json` in the directory it works in, and prints that
+# directory; `scripts/e2e-server.sh stop <directory>` stops both servers.
 #
 # The binaries are the release PERMGUARD_CONTRACT names, downloaded, or those in E2E_BIN_DIR,
 # built from the commit it names; E2E_SOURCE names that commit's checkout, whose configurations are
@@ -67,7 +67,7 @@ configuration_of() {
 }
 
 offset="${E2E_PORT_OFFSET:-0}"
-local_id="permguard://cluster.local/global/default"
+local_id="permguard://cluster.local/global/local-region/platform"
 cat > "$work/request.json" <<'JSON'
 {"zone":"e2e","ledger":"policies","subject":{"type":"User","id":"alice"},"action":{"name":"read"},"resource":{"type":"Document","id":"d"}}
 JSON
@@ -126,7 +126,7 @@ prepare() {
     exit 1
   fi
 
-  local control_plane=(--control-plane "$local_id/control-plane/local" --control-endpoint "$control")
+  local control_plane=(--control-plane "$local_id/control-plane/default" --control-endpoint "$control")
   pg() {
     local who="$1"
     shift
@@ -135,9 +135,9 @@ prepare() {
   }
 
   # The administrator may create zones, a permission attached to its own identity, which revokes its
-  # tokens; the developer holds every zone permission of the tenant `application`.
-  pg administrator authority identities permissions attach administrator --tenant administration \
-    --resource "$local_id/control-plane/local" --permission "zone-manager@plane/control/*" > /dev/null
+  # tokens; the developer holds every zone permission of the tenant `platform`.
+  pg administrator authority identities permissions attach administrator \
+    --resource "$local_id/control-plane/default" --permission "zone-manager@plane/control/*" > /dev/null
   pg administrator "${control_plane[@]}" zones create e2e > /dev/null
   pg developer "${control_plane[@]}" ledgers create policies --zone e2e > /dev/null
   pg developer -w "$dir/ws" init policies --language cedar > /dev/null
@@ -149,8 +149,8 @@ permit (
     resource
 );
 CEDAR
-  pg developer -w "$dir/ws" remote add origin "$local_id/control-plane/local" --url "$control" > /dev/null
-  local reference="origin/tenants/application/profile/native/zones/e2e/ledgers/policies" identity
+  pg developer -w "$dir/ws" remote add origin "$local_id/control-plane/default" --url "$control" > /dev/null
+  local reference="origin/tenants/platform/profile/native/zones/e2e/ledgers/policies" identity
   # The first contact names the Host identity to pin: this server's own, just started.
   identity="$(pg developer -w "$dir/ws" checkout "$reference" 2>&1 | grep -o 'sha256:[0-9a-f]\{64\}' | head -1 || true)"
   pg developer -w "$dir/ws" --accept-identity "$identity" checkout "$reference" > /dev/null
@@ -158,7 +158,7 @@ CEDAR
 
   # Served once the data plane mirrored the ledger: alice's read is permitted.
   for _ in $(seq 1 120); do
-    if pg developer --data-plane "$local_id/data-plane/local" --data-endpoint "$data" \
+    if pg developer --data-plane "$local_id/data-plane/default" --data-endpoint "$data" \
       check --ignore-workspace -f "$work/request.json" 2>/dev/null | grep -q "Permitted"; then
       cat <<JSON
   "$name": {
@@ -184,5 +184,5 @@ start tls
 start mtls
 tls_entry="$(prepare tls "$offset" https)"
 mtls_entry="$(prepare mtls "$((offset + 200))" grpcs)"
-printf '{\n  "resource": "%s",\n%s,\n%s\n}\n' "$local_id/data-plane/local" "$tls_entry" "$mtls_entry" > "$work/e2e.json"
+printf '{\n  "resource": "%s",\n%s,\n%s\n}\n' "$local_id/data-plane/default" "$tls_entry" "$mtls_entry" > "$work/e2e.json"
 echo "$work"

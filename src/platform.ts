@@ -14,7 +14,7 @@
 import * as https from "node:https";
 import { Refusal } from "./errors";
 import { exchange, jsonOf } from "./exchange";
-import { Identifier } from "./identifier";
+import { PermguardId } from "./identifier";
 
 const DOCUMENT_PATH = "/.well-known/permguard-platform";
 /** `platform.refresh`: how long a document is held before it is read again. */
@@ -23,7 +23,7 @@ const TIMEOUT_MS = 10_000;
 
 /** The Authority Plane a document names. */
 export interface AuthorityPlane {
-  /** Its identifier, `permguard://{org}/{partition}/{region}/authority-plane`. */
+  /** Its identifier, `permguard://{org}/{partition}/{region}/platform/authority-plane`. */
   identifier: string;
   /** The org and partition the document serves, the Authority Plane's. */
   org: string;
@@ -121,13 +121,13 @@ export function authorityOf(document: unknown): AuthorityPlane {
     const partition = text(body.partition);
     if (!org || !partition) throw new Error("it names no org and partition");
     if (authority === undefined) throw new Error("it names no Authority Plane");
-    let named: Identifier;
+    let named: PermguardId;
     try {
-      named = Identifier.parse(text(authority.identifier));
+      named = PermguardId.parse(text(authority.identifier));
     } catch {
       throw new Error("the Authority Plane's identifier is not an identifier");
     }
-    if (named.kind !== "authority-plane" || named.tenant !== undefined || named.principal !== undefined || named.name !== undefined) {
+    if (named.kind !== "authority-plane") {
       throw new Error("the Authority Plane's identifier is not an Authority Plane's");
     }
     if (named.org !== org || named.partition !== partition) {

@@ -27,7 +27,7 @@ Against a data plane that asks for a credential, name it by its identifier and g
 
 ```bash
 PERMGUARD_PDP_URL=grpcs://dp-01.billing.acme.internal:7443 \
-PERMGUARD_DATA_PLANE=permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01 \
+PERMGUARD_DATA_PLANE=permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01 \
 PERMGUARD_PLATFORM_ENDPOINT=https://platform.acme.com:11443 \
 PERMGUARD_CREDENTIAL_CERT=/etc/orders/permguard/orders.pem \
 PERMGUARD_CREDENTIAL_KEY=/etc/orders/permguard/orders.key \

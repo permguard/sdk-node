@@ -46,8 +46,8 @@ export interface EvaluationOptions {
 
 export interface EvaluateRequest {
   /**
-   * The tenant the zone belongs to: `administration`, `application` or a UUID in lower case;
-   * `application` when left out. The zone is looked for among that tenant's alone.
+   * The tenant the zone belongs to: `platform`, or an Account ID of 16 decimal digits;
+   * `platform` when left out. The zone is looked for among that tenant's alone.
    */
   tenant?: string;
   zone: string;

@@ -83,7 +83,7 @@ A ledger whose manifest declares other profiles is asked with the profile's name
 
 | Field             | What it says                                                            |
 | ----------------- | ----------------------------------------------------------------------- |
-| `tenant`          | the tenant the zone belongs to; `application` when left out             |
+| `tenant`          | the tenant the zone belongs to; `platform` when left out                |
 | `zone`, `ledger`  | the ledger whose policies decide, in its zone                           |
 | `profile`         | the profile of the ledger's manifest that selects the partitions to run |
 | `subject`         | who asks: a type and an id, with optional properties                    |
@@ -178,7 +178,7 @@ An `http://` or `https://` endpoint may also name a path, where a gateway serves
 import { Client, Credential } from "@permguard/permguard";
 
 const client = new Client("grpcs://dp-01.billing.acme.internal:7443", {
-  resource: "permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01",
+  resource: "permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01",
   credential: Credential.fromEnv(),
   timeoutMs: 5_000,
 });
@@ -240,7 +240,7 @@ PERMGUARD_CREDENTIAL_CERT=/etc/orders/permguard/orders.pem
 PERMGUARD_CREDENTIAL_KEY=/etc/orders/permguard/orders.key
 ```
 
-A certificate, or an SVID, is the credential of a workload: its Permguard ID as its one `permguard://` URI SAN, such as `permguard://acme.com/global/eu-west-1/application/orders`, an SVID's SPIFFE ID, or names of an external PKI's own, DNS names or a URI, that its Identity Source's rules map to one.
+A certificate, or an SVID, is the credential of a workload: its Permguard ID as its one `permguard://` URI SAN, such as `permguard://acme.com/global/eu-west-1/platform/identity-pool/default/application/orders`, an SVID's SPIFFE ID, or names of an external PKI's own, DNS names or a URI, that its Identity Source's rules map to one.
 At the token endpoint it sends its Permguard ID, or the SVID's SPIFFE ID, as `client_id`; a certificate an external PKI names by its own names alone is sent without a `client_id`, and its Identity Source's mapping rules name it at the Authority Plane.
 A certificate naming two Permguard IDs is refused when the credential is made: a credential proves one.
 The SDK always offers it on the wire, and asks the token of the listener's profile, which the TLS handshake tells:
@@ -326,30 +326,39 @@ The SDK trusts the server by its DNS name, as any HTTPS client.
 Where a decision must be proved to come from that data plane, `expectIdentifier: true` also checks that the server's certificate names `resource` as its URI SAN, on every connection, HTTP and gRPC: any other server is refused in the handshake, class `conflict`, code `identity_mismatch`, before a token is asked or a request sent.
 The client connects to every Plane itself and reads no proxy from the environment (`HTTPS_PROXY`, `HTTP_PROXY`, `grpc_proxy`): a connection is what its listener's profile, its certificate and its DPoP nonce belong to.
 
-## Identifiers, references and selectors
+## Permguard IDs, references and selectors
 
-Permguard names every workload by an identifier, and a Control or Data Plane resource sits under the resource profile `profile/native`, the only one.
+Permguard names every Plane, Host, identity pool and object of a pool by a Permguard ID, `permguard://{org}/{partition}/{region}/{tenant}/{kind}[/{name}[/{object-kind}/{id}]]`: the tenant `platform` or an Account ID of 16 digits, a singleton Plane never named, every instance always named, and a name a UUID v7 or a chosen name.
+A Control or Data Plane resource sits under the resource profile `profile/native`, the only one.
 The SDK reads and writes them in their one canonical form, and refuses any other spelling, never normalising it: `invalid_argument`, or `invalid_selector` for a selector.
+A Permguard ID, a prefix, a reference, a name or a SPIFFE ID refused names its `reason`, the stable token of Permguard's vectors, such as `no_tenant` for the form before Permguard IDs.
 
 ```typescript
-import { Identifier, Reference, Resource, Selector } from "@permguard/permguard";
+import { PermguardId, Reference, Resource, Scope, Selector } from "@permguard/permguard";
 
-const dataPlane = Identifier.parse("permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01");
-const zone = Reference.of({ identifier: dataPlane, tenant: "application", zone: "invoices" });
-// permguard://acme.com/global/eu-west-1/data-plane/billing-dp-01/tenants/application/profile/native/zones/invoices
-const resource = Resource.of({ plane: "data", tenant: "application", zone: "0198f2aa-0000-7000-8000-000000000010" });
-Selector.parse("plane/data/tenant/application/profile/native/*").covers(resource); // true
-Selector.parse("plane/data/tenant/application/zone/0198f2aa-0000-7000-8000-000000000010/*"); // refused: no profile
+const scope = new Scope("acme.com", "global", "eu-west-1");
+const dataPlane = PermguardId.instance(scope, "platform", "data-plane", "billing-dp-01");
+// permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01
+PermguardId.poolObject(scope, "platform", "default", "workload", "billing").toSpiffe();
+// spiffe://acme.com/global/eu-west-1/platform/identity-pool/default/workload/billing
+const zone = Reference.of({ identifier: dataPlane, tenant: "platform", zone: "invoices" });
+// permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01/tenants/platform/profile/native/zones/invoices
+const resource = Resource.of({ plane: "data", tenant: "platform", zone: "0198f2aa-0000-7000-8000-000000000010" });
+Selector.parse("plane/data/tenant/platform/profile/native/*").covers(resource); // true
+Selector.parse("plane/data/tenant/platform/zone/0198f2aa-0000-7000-8000-000000000010/*"); // refused: no profile
 ```
 
-| Type         | What it is                                                                                        |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `Identifier` | `permguard://{org}/{partition}/{region}/{kind}[/{name}]`, a principal or a tenant's application   |
-| `Prefix`     | whole segments of identifiers, ending with `/`, with `covers`                                     |
-| `Reference`  | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger              |
-| `Resource`   | what a call names: `host`, or `plane/<plane>[/tenant/<t>[/profile/native/zone/<z>[/ledger/<l>]]]` |
-| `Selector`   | what a scope reaches, segment by segment, with `covers`                                           |
+| Type                | What it is                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `PermguardId`       | a Plane, a Host, an identity pool or a pool's object, with `singleton`, `instance`, `identityPool`, `poolObject`   |
+| `PermguardIdPrefix` | whole segments of Permguard IDs, ending with `/`, with `covers`                                                    |
+| `Name`              | a name, a pool or an object's id: a UUID v7 or a chosen name                                                       |
+| `Scope`             | `{org}/{partition}/{region}`, where a resource was created                                                         |
+| `Reference`         | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger                               |
+| `Resource`          | what a call names: `host`, or `plane/<plane>[/tenant/<t>[/profile/native/zone/<z>[/ledger/<l>]]]`                  |
+| `Selector`          | what a scope reaches, segment by segment, with `covers`                                                            |
 
+Every kind and object kind of the grammar is read, Enterprise's included; which a Plane serves is the Plane's.
 They are tested against the shared vectors of Permguard's contracts, as Permguard's own parser and every other SDK are.
 
 ## Compatibility

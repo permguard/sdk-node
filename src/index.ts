@@ -13,7 +13,17 @@ export {
 } from "./credential";
 export { ProofKey } from "./dpop";
 export { Refusal } from "./errors";
-export { Identifier, KINDS, type Naming, Prefix, Reference } from "./identifier";
+export {
+  COMMUNITY_OBJECT_KINDS,
+  KINDS,
+  Name,
+  type Naming,
+  OBJECT_KINDS,
+  PermguardId,
+  PermguardIdPrefix,
+  Reference,
+  Scope,
+} from "./identifier";
 export { Resource, type ResourceType, Selector, type SelectorForm } from "./selector";
 export {
   type Action,
