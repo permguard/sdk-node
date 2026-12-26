@@ -160,8 +160,9 @@ test("every reference of the vectors reads in the native form and writes back un
 test("a part given to a reference is read back and never carries another", () => {
   const identifier = PermguardId.parse("permguard://acme.com/global/eu-west-1/platform/control-plane/billing");
   const tenant = Tenant.PLATFORM;
-  refusedWith(() => Reference.of({ identifier, tenant, zone: "delivery/ledgers/x" }), "invalid_argument", "a zone holding a ledger", "catalog_name");
-  refusedWith(() => Reference.of({ identifier, tenant, zone: "delivery", ledger: "x@main" }), "invalid_argument", "a ledger holding a ref", "catalog_name");
+  // Each name is valid, so the text written from the parts is a valid reference: only reading each part back refuses it.
+  refusedWith(() => Reference.of({ identifier, tenant, zone: "delivery/ledgers/release-pipeline" }), "invalid_argument", "a zone holding a ledger", "catalog_name");
+  refusedWith(() => Reference.of({ identifier, tenant, zone: "delivery", ledger: "release-pipeline@main" }), "invalid_argument", "a ledger holding a ref", "catalog_name");
   refusedWith(() => Reference.of({ identifier, tenant, zone: "delivery", ledger: "release", ref: "main@other" }), "invalid_argument", "a ref holding @", "ref_name");
   refusedWith(() => Reference.of({ identifier, tenant, zone: "delivery", ref: "main" }), "invalid_argument", "a ref without a ledger", "shape");
 });
