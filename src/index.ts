@@ -14,15 +14,15 @@ export {
 export { ProofKey } from "./dpop";
 export { Refusal } from "./errors";
 export {
-  COMMUNITY_OBJECT_KINDS,
-  KINDS,
+  Kind,
   Name,
   type Naming,
-  OBJECT_KINDS,
+  ObjectKind,
   PermguardId,
   PermguardIdPrefix,
   Reference,
   Scope,
+  Tenant,
 } from "./identifier";
 export { Resource, type ResourceType, Selector, type SelectorForm } from "./selector";
 export {

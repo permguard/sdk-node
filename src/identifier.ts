@@ -11,7 +11,10 @@
 // The tenant is `platform` or an Account ID of 16 digits; a kind is a singleton, never named, or an
 // instance, always named; a name, a pool and an object's id are a UUID v7 or a chosen name. Any
 // other spelling is refused, never normalised: `invalid_argument`, with the `reason` the shared
-// vectors, `contracts/vectors/identifiers.json`, write beside each refusal.
+// vectors, `contracts/vectors/identifiers.json`, write beside each refusal. Every constructor, of an
+// identifier, a prefix or a reference, takes this SDK's own types, `Tenant`, `Kind`, `ObjectKind`
+// and `Name`, each read in its one spelling when it is made: a part that was never read is refused
+// with a `TypeError`, never written.
 
 import { Refusal } from "./errors";
 
@@ -29,12 +32,8 @@ const TENANTS = "tenants";
 /** Whether a kind's identifier takes a name: a singleton, one per partition, never; an instance always. */
 export type Naming = "always" | "never";
 
-/**
- * Every kind, always the fifth segment: its naming, the port it owns for resolution, and whether it
- * is only ever the tenant `platform`'s, as every kind but a Control Plane, a Data Plane and an
- * identity pool is.
- */
-export const KINDS: Readonly<Record<string, { naming: Naming; port?: number; platformOnly: boolean }>> = {
+/** Every kind, always the fifth segment: its naming, the port it owns for resolution, and whether it is only ever `platform`'s. */
+const KIND_TABLE: Readonly<Record<string, { naming: Naming; port?: number; platformOnly: boolean }>> = {
   "platform-plane": { naming: "never", port: 11443, platformOnly: true },
   "authority-plane": { naming: "never", port: 8443, platformOnly: true },
   "audit-plane": { naming: "always", port: 9443, platformOnly: true },
@@ -44,15 +43,11 @@ export const KINDS: Readonly<Record<string, { naming: Naming; port?: number; pla
   host: { naming: "always", platformOnly: true },
   "identity-pool": { naming: "always", platformOnly: false },
   "tenant-plane": { naming: "never", platformOnly: true },
-  /** An unfederated Host: named by its host_id, as a Host is, and admitted nowhere a Host is. */
   "infrastructure-host": { naming: "always", platformOnly: true },
 };
 
-/**
- * What an identity pool holds, the seventh segment: every object kind of the grammar, Community's
- * four first, then Enterprise's. Every one is parsed; which a product serves is the product's.
- */
-export const OBJECT_KINDS: readonly string[] = [
+/** Every object kind of the grammar, Community's four first, then Enterprise's. */
+const OBJECT_KIND_TEXTS: readonly string[] = [
   "identity",
   "workload",
   "application",
@@ -67,8 +62,6 @@ export const OBJECT_KINDS: readonly string[] = [
   "mcp-server",
   "tool",
 ];
-/** The object kinds Community serves. */
-export const COMMUNITY_OBJECT_KINDS: readonly string[] = OBJECT_KINDS.slice(0, 4);
 
 /** Why a text is refused, by the stable token Permguard's vectors write beside each refusal. */
 export const REASONS = {
@@ -86,10 +79,10 @@ export const REASONS = {
   partition: "the partition is `global` or a UUID in lower case with hyphens",
   tenant: "a tenant is `platform` or an Account ID, exactly 16 decimal digits, the first not `0`",
   no_tenant: "the fourth segment is the tenant, `platform` or an Account ID, and the kind the fifth",
-  kind: `the fifth segment is a kind: ${Object.keys(KINDS).join(", ")}`,
+  kind: `the fifth segment is a kind: ${Object.keys(KIND_TABLE).join(", ")}`,
   platform_kind: "only a Control Plane, a Data Plane and an identity pool are of an Account ID",
   pool_required: "an identity pool always has its pool, `default` in Community",
-  object_kind: `an object kind is ${OBJECT_KINDS.join(", ")}`,
+  object_kind: `an object kind is ${OBJECT_KIND_TEXTS.join(", ")}`,
   object_id_required: "an object kind is always followed by its id",
   object_outside_pool: "an object kind follows only `identity-pool/{pool}`",
   host_name: "a Host's name is its host_id, a UUID v7 in lower case",
@@ -121,9 +114,11 @@ const CATALOG_NAME = /^[a-z][a-z0-9_-]{1,61}[a-z0-9]$/;
 const REF_SEGMENT = /^[a-z]([a-z0-9_-]{0,61}[a-z0-9])?$/;
 /** The Planes a reference starts from: those that hold what a tenant owns. */
 const REFERENCED = ["authority-plane", "audit-plane", "inventory-plane", "control-plane", "data-plane"];
-const HOST_KINDS = ["host", "infrastructure-host"];
 
-/** A name, a pool or an id: a UUID v7 in its one spelling, or a chosen name, never shaped as a UUID. */
+/**
+ * A name, a pool or an id: a UUID v7 in its one spelling, or a chosen name, never shaped as a UUID.
+ * The SDK never generates one: a name is generated once, by the server that creates the resource.
+ */
 export class Name {
   private constructor(readonly text: string) {}
 
@@ -140,9 +135,177 @@ export class Name {
     return uuidShaped(this.text);
   }
 
+  equals(other: Name): boolean {
+    return other instanceof Name && other.text === this.text;
+  }
+
   toString(): string {
     return this.text;
   }
+}
+
+/**
+ * Who a resource is of, always the fourth segment: `Tenant.PLATFORM`, the installation's own tenant,
+ * or an Account ID, exactly 16 decimal digits, the first not `0`. Which tenants exist is the
+ * Authority Plane's tenant directory, never the parser's.
+ */
+export class Tenant {
+  /** `platform`, the installation's own tenant. */
+  static readonly PLATFORM = new Tenant(PLATFORM);
+
+  private constructor(readonly text: string) {}
+
+  /** The tenant `text` spells, refused `invalid_argument` with the reason `tenant` unless it is one. */
+  static parse(text: string): Tenant {
+    return reading("a tenant", text, () => {
+      check(typeof text === "string" && isTenant(text), "tenant");
+      return text === PLATFORM ? Tenant.PLATFORM : new Tenant(text);
+    });
+  }
+
+  /** Whether this is `platform` rather than an Account ID. */
+  get isPlatform(): boolean {
+    return this.text === PLATFORM;
+  }
+
+  equals(other: Tenant): boolean {
+    return other instanceof Tenant && other.text === this.text;
+  }
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+/**
+ * What a resource is, always the fifth segment: a singleton, one per partition and never named, or
+ * an instance, always named. One instance per kind, so two kinds are equal when they are the same
+ * object: `identifier.kind === Kind.DATA_PLANE`.
+ */
+export class Kind {
+  static readonly PLATFORM_PLANE = new Kind("platform-plane");
+  static readonly AUTHORITY_PLANE = new Kind("authority-plane");
+  static readonly AUDIT_PLANE = new Kind("audit-plane");
+  static readonly INVENTORY_PLANE = new Kind("inventory-plane");
+  static readonly CONTROL_PLANE = new Kind("control-plane");
+  static readonly DATA_PLANE = new Kind("data-plane");
+  static readonly HOST = new Kind("host");
+  /** A tenant's identity pool: its name is the pool, and below it its objects. */
+  static readonly IDENTITY_POOL = new Kind("identity-pool");
+  /** Enterprise's Tenant Plane: parsed, run by no Community product. */
+  static readonly TENANT_PLANE = new Kind("tenant-plane");
+  /** An unfederated Host: named by its host_id, as a Host is, and admitted nowhere a Host is. */
+  static readonly INFRASTRUCTURE_HOST = new Kind("infrastructure-host");
+  /** Every kind the parser knows, in the vectors' order. */
+  static readonly ALL: readonly Kind[] = [
+    Kind.PLATFORM_PLANE,
+    Kind.AUTHORITY_PLANE,
+    Kind.AUDIT_PLANE,
+    Kind.INVENTORY_PLANE,
+    Kind.CONTROL_PLANE,
+    Kind.DATA_PLANE,
+    Kind.HOST,
+    Kind.IDENTITY_POOL,
+    Kind.TENANT_PLANE,
+    Kind.INFRASTRUCTURE_HOST,
+  ];
+
+  /** Whether its identifier takes a name: a singleton `never`, an instance `always`. */
+  readonly naming: Naming;
+  /** The port it owns for resolution; none for a kind a client never reaches by resolution. */
+  readonly port: number | undefined;
+  /** Whether it is only ever `platform`'s: every kind but a Control Plane, a Data Plane and an identity pool. */
+  readonly platformOnly: boolean;
+
+  private constructor(readonly text: string) {
+    const { naming, port, platformOnly } = KIND_TABLE[text];
+    this.naming = naming;
+    this.port = port;
+    this.platformOnly = platformOnly;
+  }
+
+  /** The kind `text` spells, refused `invalid_argument` with the reason `kind` unless it is one. */
+  static parse(text: string): Kind {
+    return reading("a kind", text, () => kindNamed(text));
+  }
+
+  /** Whether its name is its host_id, a UUID v7: a Host's, federated or not. */
+  get namedByHostId(): boolean {
+    return this === Kind.HOST || this === Kind.INFRASTRUCTURE_HOST;
+  }
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+/**
+ * What an identity pool holds, the seventh segment, only after `identity-pool/{pool}/`. Every object
+ * kind of the grammar is read, Enterprise's included; Community serves `ObjectKind.COMMUNITY`. One
+ * instance per object kind, so two are equal when they are the same object.
+ */
+export class ObjectKind {
+  static readonly IDENTITY = new ObjectKind("identity");
+  static readonly WORKLOAD = new ObjectKind("workload");
+  static readonly APPLICATION = new ObjectKind("application");
+  static readonly IDENTITY_SOURCE = new ObjectKind("identity-source");
+  static readonly GROUP = new ObjectKind("group");
+  static readonly ROLE = new ObjectKind("role");
+  static readonly PERMISSION = new ObjectKind("permission");
+  static readonly SERVICE_CATALOG = new ObjectKind("service-catalog");
+  static readonly AI_GATEWAY = new ObjectKind("ai-gateway");
+  static readonly MODEL = new ObjectKind("model");
+  static readonly MCP_GATEWAY = new ObjectKind("mcp-gateway");
+  static readonly MCP_SERVER = new ObjectKind("mcp-server");
+  static readonly TOOL = new ObjectKind("tool");
+  /** Every object kind of the grammar, Community's four first, then Enterprise's. */
+  static readonly ALL: readonly ObjectKind[] = [
+    ObjectKind.IDENTITY,
+    ObjectKind.WORKLOAD,
+    ObjectKind.APPLICATION,
+    ObjectKind.IDENTITY_SOURCE,
+    ObjectKind.GROUP,
+    ObjectKind.ROLE,
+    ObjectKind.PERMISSION,
+    ObjectKind.SERVICE_CATALOG,
+    ObjectKind.AI_GATEWAY,
+    ObjectKind.MODEL,
+    ObjectKind.MCP_GATEWAY,
+    ObjectKind.MCP_SERVER,
+    ObjectKind.TOOL,
+  ];
+  /** The object kinds Community serves. */
+  static readonly COMMUNITY: readonly ObjectKind[] = ObjectKind.ALL.slice(0, 4);
+
+  private constructor(readonly text: string) {}
+
+  /** The object kind `text` spells, refused `invalid_argument` with the reason `object_kind` unless it is one. */
+  static parse(text: string): ObjectKind {
+    return reading("an object kind", text, () => objectKindNamed(text));
+  }
+
+  /** Whether Community serves this object kind. */
+  get isServedByCommunity(): boolean {
+    return ObjectKind.COMMUNITY.includes(this);
+  }
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+/** Refuses a part that is not of its type: a text is read with that type's `parse` first. */
+// A class whose constructor is private is no constructor type: `Function` is what `instanceof` takes.
+// eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
+function typed(value: unknown, expected: Function, what: string): void {
+  if (!(value instanceof expected)) {
+    throw new TypeError(`${what} is a ${expected.name}, not ${describe(value)}: a text is read with ${expected.name}.parse first`);
+  }
+}
+
+function describe(value: unknown): string {
+  if (value === null || value === undefined) return String(value);
+  return typeof value === "object" ? `a ${value.constructor?.name ?? "object"}` : `a ${typeof value}`;
 }
 
 /** `{org}/{partition}/{region}`: where a resource was created, the first three segments of its Permguard ID. */
@@ -163,8 +326,8 @@ export class Scope {
 /**
  * A Plane, a Host, an identity pool, or an object of a pool:
  * `permguard://{org}/{partition}/{region}/{tenant}/{kind}[/{name}[/{object-kind}/{id}]]`. Read with
- * `parse` or made with `singleton`, `instance`, `identityPool` or `poolObject`, which refuse what
- * the parser refuses.
+ * `parse` or made with `singleton`, `instance`, `identityPool` or `poolObject`, which take a `Tenant`,
+ * a `Kind`, an `ObjectKind` and a `Name`, each already read, and refuse what the parser refuses.
  */
 export class PermguardId {
   private constructor(
@@ -172,14 +335,14 @@ export class PermguardId {
     readonly partition: string,
     readonly region: string,
     /** Always present: `platform` or an Account ID. */
-    readonly tenant: string,
-    readonly kind: string,
+    readonly tenant: Tenant,
+    readonly kind: Kind,
     /** The sixth segment: an instance's name, or the pool of an `identity-pool`; a singleton has none. */
-    readonly name: string | undefined,
+    readonly name: Name | undefined,
     /** Only below `identity-pool/{pool}`. */
-    readonly objectKind: string | undefined,
+    readonly objectKind: ObjectKind | undefined,
     /** Only below `identity-pool/{pool}`: a chosen name or a UUID v7. */
-    readonly objectId: string | undefined,
+    readonly objectId: Name | undefined,
   ) {}
 
   /** The Permguard ID `text` spells, refused `invalid_argument` unless it is canonical. */
@@ -206,8 +369,8 @@ export class PermguardId {
   }
 
   /** The Platform, Authority or Tenant Plane of `scope`, the tenant `platform`'s; refused for an instance's kind. */
-  static singleton(scope: Scope, kind: string): PermguardId {
-    return PermguardId.ofParts(scope, PLATFORM, kind, []);
+  static singleton(scope: Scope, kind: Kind): PermguardId {
+    return PermguardId.ofParts(scope, Tenant.PLATFORM, kind, []);
   }
 
   /**
@@ -215,33 +378,37 @@ export class PermguardId {
    * refused for a singleton, for a kind only `platform` has under an Account ID, and for a Host's
    * name that is not a UUID v7.
    */
-  static instance(scope: Scope, tenant: string, kind: string, name: string | Name): PermguardId {
+  static instance(scope: Scope, tenant: Tenant, kind: Kind, name: Name): PermguardId {
+    typed(name, Name, "the name");
     return PermguardId.ofParts(scope, tenant, kind, [name]);
   }
 
-  /** The identity pool `pool` of `tenant`. */
-  static identityPool(scope: Scope, tenant: string, pool: string | Name): PermguardId {
-    return PermguardId.ofParts(scope, tenant, "identity-pool", [pool]);
+  /** The identity pool `pool` of `tenant`: every tenant has pools, so it is never refused. */
+  static identityPool(scope: Scope, tenant: Tenant, pool: Name): PermguardId {
+    typed(pool, Name, "the pool");
+    return PermguardId.ofParts(scope, tenant, Kind.IDENTITY_POOL, [pool]);
   }
 
-  /** The object `id` of kind `objectKind` in the pool `pool` of `tenant`. */
-  static poolObject(scope: Scope, tenant: string, pool: string | Name, objectKind: string, id: string | Name): PermguardId {
-    return PermguardId.ofParts(scope, tenant, "identity-pool", [pool, objectKind, id]);
+  /**
+   * The object `id` of kind `objectKind` in the pool `pool` of `tenant`: every pool holds every
+   * object kind of the grammar, so it is never refused.
+   */
+  static poolObject(scope: Scope, tenant: Tenant, pool: Name, objectKind: ObjectKind, id: Name): PermguardId {
+    typed(pool, Name, "the pool");
+    typed(objectKind, ObjectKind, "the object kind");
+    typed(id, Name, "the object id");
+    return PermguardId.ofParts(scope, tenant, Kind.IDENTITY_POOL, [pool, objectKind, id]);
   }
 
-  /** The identifier these parts write, each part checked first, then refused as the parser refuses its text. */
-  private static ofParts(scope: Scope, tenant: string, kind: string, after: (string | Name)[]): PermguardId {
-    const parts = after.map(String);
-    const text =
-      scope instanceof Scope ? `${SCHEME}${[scope.org, scope.partition, scope.region, tenant, kind, ...parts].join("/")}` : String(scope);
-    reading("an identifier", text, () => {
-      check(scope instanceof Scope, "shape");
-      check(typeof tenant === "string" && isTenant(tenant), "tenant");
-      check(kind in KINDS, "kind");
-      if (kind === "identity-pool" && parts.length === 3) check(OBJECT_KINDS.includes(parts[1]), "object_kind");
-      parts.forEach(name);
-    });
-    return PermguardId.parse(text);
+  /**
+   * The identifier these parts write, refused as the parser refuses its text: every part is read
+   * already, so only the rules between them can refuse it.
+   */
+  private static ofParts(scope: Scope, tenant: Tenant, kind: Kind, after: (Name | ObjectKind)[]): PermguardId {
+    typed(scope, Scope, "the scope");
+    typed(tenant, Tenant, "the tenant");
+    typed(kind, Kind, "the kind");
+    return PermguardId.parse(`${SCHEME}${[scope.org, scope.partition, scope.region, tenant, kind, ...after].join("/")}`);
   }
 
   /** `{org}/{partition}/{region}`: where the resource was created. */
@@ -250,8 +417,8 @@ export class PermguardId {
   }
 
   /** The pool, only under `identity-pool`. */
-  get pool(): string | undefined {
-    return this.kind === "identity-pool" ? this.name : undefined;
+  get pool(): Name | undefined {
+    return this.kind === Kind.IDENTITY_POOL ? this.name : undefined;
   }
 
   /** The identifier this one lies below: a pool object's pool. A Plane, a Host and a pool lie below none. */
@@ -282,40 +449,41 @@ export class PermguardId {
     check(SEGMENT.test(region), "segment");
     tenantOf(tenant);
     check(rest.length > 0, "shape");
-    const [kind, ...tail] = [kindOf(rest[0], tenant), ...rest.slice(1)];
-    const naming = KINDS[kind].naming;
+    const kind = kindOf(rest[0], tenant);
+    const tail = rest.slice(1);
     let nameOrPool: string | undefined;
-    let objectKind: string | undefined;
+    let objectKind: ObjectKind | undefined;
     let objectId: string | undefined;
-    if (kind === "identity-pool") {
+    if (kind === Kind.IDENTITY_POOL) {
       check(tail.length > 0, "pool_required");
-      if (tail.length === 2) throw new Refused(OBJECT_KINDS.includes(tail[1]) ? "object_id_required" : "object_kind");
+      if (tail.length === 2) throw new Refused(isObjectKind(tail[1]) ? "object_id_required" : "object_kind");
       check(tail.length === 1 || tail.length === 3, "shape");
       nameOrPool = name(tail[0]);
       if (tail.length === 3) {
-        check(OBJECT_KINDS.includes(tail[1]), "object_kind");
-        objectKind = tail[1];
+        objectKind = objectKindNamed(tail[1]);
         objectId = name(tail[2]);
       }
     } else if (tail.length === 0) {
-      check(naming === "never", "name_required");
-    } else if (naming === "never") {
+      check(kind.naming === "never", "name_required");
+    } else if (kind.naming === "never") {
       throw new Refused("name_refused");
     } else if (tail.length === 1) {
       // A Host's name is its host_id: refused as that, whatever else is wrong with it.
-      if (HOST_KINDS.includes(kind)) check(uuidShaped(tail[0]) && UUID_V7.test(tail[0]), "host_name");
+      if (kind.namedByHostId) check(uuidShaped(tail[0]) && UUID_V7.test(tail[0]), "host_name");
       nameOrPool = name(tail[0]);
     } else {
-      throw new Refused(OBJECT_KINDS.includes(tail[1]) ? "object_outside_pool" : "shape");
+      throw new Refused(isObjectKind(tail[1]) ? "object_outside_pool" : "shape");
     }
-    return new PermguardId(org, partition, region, tenant, kind, nameOrPool, objectKind, objectId);
+    const named = (text: string | undefined) => (text === undefined ? undefined : Name.parse(text));
+    return new PermguardId(org, partition, region, Tenant.parse(tenant), kind, named(nameOrPool), objectKind, named(objectId));
   }
 }
 
 /**
  * Whole segments ending with `/`, covering every Permguard ID strictly below them, never part of a
  * name: `…/platform/data-plane/` covers every Data Plane of `platform`. A prefix reaches at least the
- * partition, and covers at least one identifier.
+ * partition, and covers at least one identifier. Read with `parse` or made with `forScope`,
+ * `forTenant`, `forInstances`, `forPool` or `forPoolObjects`, so that its text is never written by hand.
  */
 export class PermguardIdPrefix {
   private constructor(
@@ -339,30 +507,86 @@ export class PermguardIdPrefix {
     });
   }
 
+  /** Every identifier created in `scope`: `…/{region}/`. */
+  static forScope(scope: Scope): PermguardIdPrefix {
+    return PermguardIdPrefix.below(scope, []);
+  }
+
+  /** Every identifier of `tenant` in `scope`: `…/{region}/{tenant}/`. */
+  static forTenant(scope: Scope, tenant: Tenant): PermguardIdPrefix {
+    typed(tenant, Tenant, "the tenant");
+    return PermguardIdPrefix.below(scope, [tenant]);
+  }
+
+  /**
+   * Every instance of `kind` of `tenant`: `…/{tenant}/{kind}/`, such as every Control Plane. Refused
+   * `platform_kind` for a kind only `platform` has under an Account ID, and `covers_nothing` for a
+   * singleton, below which nothing lies.
+   */
+  static forInstances(scope: Scope, tenant: Tenant, kind: Kind): PermguardIdPrefix {
+    typed(tenant, Tenant, "the tenant");
+    typed(kind, Kind, "the kind");
+    const prefix = PermguardIdPrefix.below(scope, [tenant, kind]);
+    return reading("a prefix", prefix.toString(), () => {
+      check(!kind.platformOnly || tenant.isPlatform, "platform_kind");
+      check(kind.naming === "always", "covers_nothing");
+      return prefix;
+    });
+  }
+
+  /** Every object of the pool `pool` of `tenant`: `…/identity-pool/{pool}/`. */
+  static forPool(scope: Scope, tenant: Tenant, pool: Name): PermguardIdPrefix {
+    typed(tenant, Tenant, "the tenant");
+    typed(pool, Name, "the pool");
+    return PermguardIdPrefix.below(scope, [tenant, Kind.IDENTITY_POOL, pool]);
+  }
+
+  /** Every object of kind `objectKind` of the pool `pool`: `…/identity-pool/{pool}/{object-kind}/`. */
+  static forPoolObjects(scope: Scope, tenant: Tenant, pool: Name, objectKind: ObjectKind): PermguardIdPrefix {
+    typed(tenant, Tenant, "the tenant");
+    typed(pool, Name, "the pool");
+    typed(objectKind, ObjectKind, "the object kind");
+    return PermguardIdPrefix.below(scope, [tenant, Kind.IDENTITY_POOL, pool, objectKind]);
+  }
+
+  /** The prefix of `scope`'s region, then `parts`, which hold the rules of the grammar. */
+  private static below(scope: Scope, parts: (Tenant | Kind | Name | ObjectKind)[]): PermguardIdPrefix {
+    typed(scope, Scope, "the scope");
+    return new PermguardIdPrefix(scope.org, scope.partition, [scope.region, ...parts.map(String)]);
+  }
+
+  /** The region, the first segment after the partition, when the prefix reaches it. */
   get region(): string | undefined {
     return this.segments[0];
   }
 
   /** The tenant, when the prefix reaches it: none for a prefix above it, which covers every tenant. */
-  get tenant(): string | undefined {
-    return this.segments[1];
+  get tenant(): Tenant | undefined {
+    return this.segments[1] === undefined ? undefined : Tenant.parse(this.segments[1]);
   }
 
-  get kind(): string | undefined {
-    return this.segments[2];
+  /** The kind every identifier it covers is of, when the prefix reaches it. */
+  get kind(): Kind | undefined {
+    return this.segments[2] === undefined ? undefined : Kind.parse(this.segments[2]);
   }
 
-  get pool(): string | undefined {
-    return this.segments[3];
+  /** The pool every identifier it covers lies in, when the prefix reaches it below `identity-pool/`. */
+  get pool(): Name | undefined {
+    return this.segments[3] === undefined || this.kind !== Kind.IDENTITY_POOL ? undefined : Name.parse(this.segments[3]);
   }
 
-  get objectKind(): string | undefined {
-    return this.segments[4];
+  /** The object kind every identifier it covers is of, when the prefix reaches it below `identity-pool/{pool}/`. */
+  get objectKind(): ObjectKind | undefined {
+    return this.segments[4] === undefined || this.kind !== Kind.IDENTITY_POOL ? undefined : ObjectKind.parse(this.segments[4]);
   }
 
   /** Whether `identifier` lies below this prefix, segment by segment, never part of a name. */
   covers(identifier: PermguardId): boolean {
     return identifier.toString().startsWith(this.toString());
+  }
+
+  equals(other: PermguardIdPrefix): boolean {
+    return other instanceof PermguardIdPrefix && other.toString() === this.toString();
   }
 
   toString(): string {
@@ -374,12 +598,13 @@ export class PermguardIdPrefix {
  * A reference to what a Plane holds: the Plane's identifier, then `tenants/{tenant}`, then under a
  * Control or Data Plane `profile/native/zones/{zone}`, then under a Control Plane `ledgers/{ledger}`
  * and an optional `@{ref}`. A reference is never an identifier: a token's `resource` is the
- * reference's identifier alone.
+ * reference's identifier alone. Read with `parse`, or made with `of` from the Plane's `PermguardId`
+ * and a `Tenant`, then the zone, the ledger and the ref as text.
  */
 export class Reference {
   private constructor(
     readonly identifier: PermguardId,
-    readonly tenant: string,
+    readonly tenant: Tenant,
     /** A zone's catalog name or id. */
     readonly zone: string | undefined,
     /** A ledger's catalog name or id, only below a Control Plane's zone. */
@@ -397,13 +622,13 @@ export class Reference {
       const ref = at < 0 ? undefined : below.slice(at + 1);
       check(!path.endsWith("/"), "trailing_slash");
       const kind = identifier.kind;
-      check(REFERENCED.includes(kind), "not_a_plane");
+      check(REFERENCED.includes(kind.text), "not_a_plane");
       check(path.startsWith("/"), "shape");
       const parts = segments(path.slice(1));
       check(parts.length >= 2 && parts[0] === TENANTS, "shape");
       check(isTenant(parts[1]), "tenant");
       const after = parts.slice(2);
-      const holdsZones = kind === "control-plane" || kind === "data-plane";
+      const holdsZones = kind === Kind.CONTROL_PLANE || kind === Kind.DATA_PLANE;
       let zone: string | undefined;
       let ledger: string | undefined;
       if (after.length > 0) {
@@ -416,7 +641,7 @@ export class Reference {
         if (after.length === 4) {
           zone = catalog(after[3]);
         } else {
-          check(kind === "control-plane" && after.length === 6 && after[4] === "ledgers", "shape");
+          check(kind === Kind.CONTROL_PLANE && after.length === 6 && after[4] === "ledgers", "shape");
           zone = catalog(after[3]);
           ledger = catalog(after[5]);
         }
@@ -425,13 +650,19 @@ export class Reference {
         check(ledger !== undefined, "shape");
         check(ref.length > 0 && ref.length <= 255 && ref.split("/").every((segment) => REF_SEGMENT.test(segment)), "ref_name");
       }
-      return new Reference(identifier, parts[1], zone, ledger, ref);
+      return new Reference(identifier, Tenant.parse(parts[1]), zone, ledger, ref);
     });
   }
 
-  /** The reference written from its parts, refused as a parsed one is. */
-  static of(parts: { identifier: PermguardId | string; tenant: string; zone?: string; ledger?: string; ref?: string }): Reference {
-    return Reference.parse(write(String(parts.identifier), parts));
+  /** The reference written from its parts, the Plane's identifier and a tenant, each already read, refused as a parsed one is. */
+  static of(parts: { identifier: PermguardId; tenant: Tenant; zone?: string; ledger?: string; ref?: string }): Reference {
+    typed(parts.identifier, PermguardId, "the identifier");
+    typed(parts.tenant, Tenant, "the tenant");
+    return Reference.parse(write(parts.identifier.toString(), parts));
+  }
+
+  equals(other: Reference): boolean {
+    return other instanceof Reference && other.toString() === this.toString();
   }
 
   toString(): string {
@@ -440,7 +671,7 @@ export class Reference {
 }
 
 /** A reference's text, from its parts. */
-function write(identifier: string, parts: { tenant: string; zone?: string; ledger?: string; ref?: string }): string {
+function write(identifier: string, parts: { tenant: Tenant; zone?: string; ledger?: string; ref?: string }): string {
   let text = `${identifier}/${TENANTS}/${parts.tenant}`;
   if (parts.zone !== undefined) text += `/profile/native/zones/${parts.zone}`;
   if (parts.ledger !== undefined) text += `/ledgers/${parts.ledger}`;
@@ -516,17 +747,40 @@ function name(text: string): string {
   return text;
 }
 
+/** Whether `text` is a kind's one spelling: an own key of the table, never a name every object has. */
+function isKind(text: string): boolean {
+  return typeof text === "string" && Object.hasOwn(KIND_TABLE, text);
+}
+
+/** The kind `text` spells, refused `kind` unless it is one. */
+function kindNamed(text: string): Kind {
+  const kind = isKind(text) ? Kind.ALL.find((each) => each.text === text) : undefined;
+  check(kind !== undefined, "kind");
+  return kind!;
+}
+
+function isObjectKind(text: string): boolean {
+  return ObjectKind.ALL.some((each) => each.text === text);
+}
+
+/** The object kind `text` spells, refused `object_kind` unless it is one. */
+function objectKindNamed(text: string): ObjectKind {
+  const objectKind = ObjectKind.ALL.find((each) => each.text === text);
+  check(objectKind !== undefined, "object_kind");
+  return objectKind!;
+}
+
 /** The fourth segment: a tenant. A kind there, or the kind `application` of before, is the form before Permguard IDs. */
 function tenantOf(text: string): string {
-  check(isTenant(text), text in KINDS || text === "application" ? "no_tenant" : "tenant");
+  check(isTenant(text), isKind(text) || text === "application" ? "no_tenant" : "tenant");
   return text;
 }
 
 /** The fifth segment: a kind, of `tenant` when the kind is only ever `platform`'s. */
-function kindOf(text: string, tenant: string): string {
-  check(text in KINDS, "kind");
-  check(!KINDS[text].platformOnly || tenant === PLATFORM, "platform_kind");
-  return text;
+function kindOf(text: string, tenant: string): Kind {
+  const kind = kindNamed(text);
+  check(!kind.platformOnly || tenant === PLATFORM, "platform_kind");
+  return kind;
 }
 
 /** The org and the path after it, once the checks every form shares have passed. */
@@ -560,12 +814,12 @@ function coversSome(below: string[]): void {
   const kind = kindOf(below[2], tenant);
   const tail = below.slice(3);
   if (tail.length === 0) {
-    check(KINDS[kind].naming === "always", "covers_nothing");
+    check(kind.naming === "always", "covers_nothing");
     return;
   }
-  check(kind === "identity-pool" && tail.length <= 2, "covers_nothing");
+  check(kind === Kind.IDENTITY_POOL && tail.length <= 2, "covers_nothing");
   name(tail[0]);
-  if (tail.length === 2) check(OBJECT_KINDS.includes(tail[1]), "object_kind");
+  if (tail.length === 2) check(isObjectKind(tail[1]), "object_kind");
 }
 
 /**
@@ -579,8 +833,7 @@ function leadingIdentifier(text: string): { identifier: PermguardId; below: stri
   check(every.length >= 4, "shape");
   // The tenant is read first, so that a text of the form before Permguard IDs is refused for it.
   tenantOf(every[2]);
-  check(every[3] in KINDS, "kind");
-  const own = every.slice(0, KINDS[every[3]].naming === "never" ? 4 : 5);
+  const own = every.slice(0, kindNamed(every[3]).naming === "never" ? 4 : 5);
   check(!own.includes(""), "empty_segment");
   const identifier = within(() => PermguardId.parse(`${SCHEME}${org}/${own.join("/")}`));
   return { identifier, below: path!.slice(own.join("/").length) };

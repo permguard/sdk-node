@@ -14,7 +14,7 @@
 import * as https from "node:https";
 import { Refusal } from "./errors";
 import { exchange, jsonOf } from "./exchange";
-import { PermguardId } from "./identifier";
+import { Kind, PermguardId } from "./identifier";
 
 const DOCUMENT_PATH = "/.well-known/permguard-platform";
 /** `platform.refresh`: how long a document is held before it is read again. */
@@ -127,7 +127,7 @@ export function authorityOf(document: unknown): AuthorityPlane {
     } catch {
       throw new Error("the Authority Plane's identifier is not an identifier");
     }
-    if (named.kind !== "authority-plane") {
+    if (named.kind !== Kind.AUTHORITY_PLANE) {
       throw new Error("the Authority Plane's identifier is not an Authority Plane's");
     }
     if (named.org !== org || named.partition !== partition) {

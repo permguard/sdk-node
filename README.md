@@ -332,32 +332,41 @@ Permguard names every Plane, Host, identity pool and object of a pool by a Permg
 A Control or Data Plane resource sits under the resource profile `profile/native`, the only one.
 The SDK reads and writes them in their one canonical form, and refuses any other spelling, never normalising it: `invalid_argument`, or `invalid_selector` for a selector.
 A Permguard ID, a prefix, a reference, a name or a SPIFFE ID refused names its `reason`, the stable token of Permguard's vectors, such as `no_tenant` for the form before Permguard IDs.
+Every constructor takes a `Tenant`, a `Kind`, an `ObjectKind` and a `Name`, each read in its one spelling with its `parse` or taken from its constants, so a part that was never checked cannot be written: TypeScript refuses a plain string, and JavaScript gets a `TypeError`.
 
 ```typescript
-import { PermguardId, Reference, Resource, Scope, Selector } from "@permguard/permguard";
+import { Kind, Name, ObjectKind, PermguardId, PermguardIdPrefix, Reference, Resource, Scope, Selector, Tenant } from "@permguard/permguard";
 
 const scope = new Scope("acme.com", "global", "eu-west-1");
-const dataPlane = PermguardId.instance(scope, "platform", "data-plane", "billing-dp-01");
+const dataPlane = PermguardId.instance(scope, Tenant.PLATFORM, Kind.DATA_PLANE, Name.parse("billing-dp-01"));
 // permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01
-PermguardId.poolObject(scope, "platform", "default", "workload", "billing").toSpiffe();
+PermguardId.poolObject(scope, Tenant.PLATFORM, Name.parse("default"), ObjectKind.WORKLOAD, Name.parse("billing")).toSpiffe();
 // spiffe://acme.com/global/eu-west-1/platform/identity-pool/default/workload/billing
-const zone = Reference.of({ identifier: dataPlane, tenant: "platform", zone: "invoices" });
+PermguardIdPrefix.forInstances(scope, Tenant.parse("1048293746102938"), Kind.CONTROL_PLANE).toString();
+// permguard://acme.com/global/eu-west-1/1048293746102938/control-plane/
+const zone = Reference.of({ identifier: dataPlane, tenant: Tenant.PLATFORM, zone: "invoices" });
 // permguard://acme.com/global/eu-west-1/platform/data-plane/billing-dp-01/tenants/platform/profile/native/zones/invoices
 const resource = Resource.of({ plane: "data", tenant: "platform", zone: "0198f2aa-0000-7000-8000-000000000010" });
 Selector.parse("plane/data/tenant/platform/profile/native/*").covers(resource); // true
 Selector.parse("plane/data/tenant/platform/zone/0198f2aa-0000-7000-8000-000000000010/*"); // refused: no profile
 ```
 
-| Type                | What it is                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `PermguardId`       | a Plane, a Host, an identity pool or a pool's object, with `singleton`, `instance`, `identityPool`, `poolObject`   |
-| `PermguardIdPrefix` | whole segments of Permguard IDs, ending with `/`, with `covers`                                                    |
-| `Name`              | a name, a pool or an object's id: a UUID v7 or a chosen name                                                       |
-| `Scope`             | `{org}/{partition}/{region}`, where a resource was created                                                         |
-| `Reference`         | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger                               |
-| `Resource`          | what a call names: `host`, or `plane/<plane>[/tenant/<t>[/profile/native/zone/<z>[/ledger/<l>]]]`                  |
-| `Selector`          | what a scope reaches, segment by segment, with `covers`                                                            |
+| Type                | What it is                                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `PermguardId`       | a Plane, a Host, an identity pool or a pool's object, with `singleton`, `instance`, `identityPool`, `poolObject`        |
+| `PermguardIdPrefix` | whole segments ending with `/`, with `forScope`, `forTenant`, `forInstances`, `forPool`, `forPoolObjects` and `covers`  |
+| `Tenant`            | `Tenant.PLATFORM` or an Account ID, always the fourth segment                                                           |
+| `Kind`              | the fifth segment, one constant per kind, with its `naming`, `port` and `platformOnly`                                  |
+| `ObjectKind`        | the seventh segment, what an identity pool holds, one constant per object kind                                          |
+| `Name`              | a name, a pool or an object's id: a UUID v7 or a chosen name                                                            |
+| `Scope`             | `{org}/{partition}/{region}`, where a resource was created                                                              |
+| `Reference`         | a Plane's identifier, then its tenant, its zone and, below a Control Plane, a ledger, read or made with `of`            |
+| `Resource`          | what a call names: `host`, or `plane/<plane>[/tenant/<t>[/profile/native/zone/<z>[/ledger/<l>]]]`                       |
+| `Selector`          | what a scope reaches, segment by segment, with `covers`                                                                 |
 
+A prefix reads back its `region`, `tenant`, `kind`, `pool` and `objectKind`, each `undefined` where the prefix stops before it.
+`forInstances` refuses a singleton's kind, below which nothing lies, with the reason `covers_nothing`, and a kind only `platform` has under an Account ID with `platform_kind`.
+The SDK never generates a name: a UUID v7 is generated once, by the server that creates the resource.
 Every kind and object kind of the grammar is read, Enterprise's included; which a Plane serves is the Plane's.
 They are tested against the shared vectors of Permguard's contracts, as Permguard's own parser and every other SDK are.
 

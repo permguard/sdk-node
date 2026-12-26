@@ -4,27 +4,15 @@
 // The shared vectors of Permguard's contracts, read by this SDK as by the crate `permguard-id` and
 // every other SDK (D-025, `req1-iam-community.md` Canonical form, Resource profile; SEC-048): every
 // accepted text writes back unchanged with its parts, every refused one is refused with its code
-// and reason, a prefix or a selector covers exactly what `covers` says, and a constructor makes
-// what the parser reads. `tests/vectors/` holds the files of the Permguard PERMGUARD_CONTRACT names,
+// and reason, a prefix or a selector covers exactly what `covers` says, a constructor of an
+// identifier or a prefix makes what the parser reads, and a generated name reads as a name. `tests/vectors/` holds the files of the Permguard PERMGUARD_CONTRACT names,
 // which `scripts/check-contract.sh` checks byte for byte.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  COMMUNITY_OBJECT_KINDS,
-  KINDS,
-  Name,
-  OBJECT_KINDS,
-  PermguardId,
-  PermguardIdPrefix,
-  Reference,
-  Refusal,
-  Resource,
-  Scope,
-  Selector,
-} from "../src";
+import { Kind, Name, ObjectKind, PermguardId, PermguardIdPrefix, Reference, Refusal, Resource, Scope, Selector, Tenant } from "../src";
 
 interface Refused {
   text: string;
@@ -46,15 +34,32 @@ function refusedWith(parse: () => unknown, code: string, why: string, reason?: s
   });
 }
 
-const orNull = (value: string | undefined): string | null => value ?? null;
+const orNull = (value: { toString(): string } | undefined): string | null => (value === undefined ? null : value.toString());
 
 test("every kind names its naming, the port it owns and whether it is only platform's; every object kind", () => {
   assert.deepEqual(
-    Object.entries(KINDS).map(([kind, { naming, port, platformOnly }]) => ({ kind, naming, port: port ?? null, platform_only: platformOnly })),
+    Kind.ALL.map((kind) => ({ kind: kind.toString(), naming: kind.naming, port: kind.port ?? null, platform_only: kind.platformOnly })),
     identifiers.kinds,
   );
-  assert.deepEqual(OBJECT_KINDS, identifiers.object_kinds);
-  assert.deepEqual(COMMUNITY_OBJECT_KINDS, identifiers.community_object_kinds);
+  for (const kind of Kind.ALL) {
+    assert.equal(Kind.parse(kind.toString()), kind, `${kind} is one value`);
+    assert.equal(kind.namedByHostId, kind === Kind.HOST || kind === Kind.INFRASTRUCTURE_HOST);
+  }
+  assert.deepEqual(ObjectKind.ALL.map(String), identifiers.object_kinds);
+  assert.deepEqual(ObjectKind.COMMUNITY.map(String), identifiers.community_object_kinds);
+  for (const objectKind of ObjectKind.ALL) {
+    assert.equal(ObjectKind.parse(objectKind.toString()), objectKind, `${objectKind} is one value`);
+    assert.equal(objectKind.isServedByCommunity, identifiers.community_object_kinds.includes(objectKind.toString()));
+  }
+});
+
+test("a generated name of the vectors reads as a UUID name and writes back unchanged (D-020)", () => {
+  // A name is generated once, by the server that creates the resource, never by this SDK.
+  for (const vector of identifiers.uuid_v7 as { text: string }[]) {
+    const name = Name.parse(vector.text);
+    assert.equal(name.toString(), vector.text);
+    assert.equal(name.isUuid, true, vector.text);
+  }
 });
 
 test("every name of the vectors reads in its form, or is refused for its reason", () => {
@@ -78,8 +83,8 @@ test("every identifier of the vectors reads with its parts, writes back unchange
         org: identifier.org,
         partition: identifier.partition,
         region: identifier.region,
-        tenant: identifier.tenant,
-        kind: identifier.kind,
+        tenant: identifier.tenant.toString(),
+        kind: identifier.kind.toString(),
         name: orNull(identifier.name),
         pool: orNull(identifier.pool),
         object_kind: orNull(identifier.objectKind),
@@ -90,6 +95,8 @@ test("every identifier of the vectors reads with its parts, writes back unchange
       vector,
     );
     assert.ok(PermguardId.fromSpiffe(vector.spiffe).equals(identifier), vector.spiffe);
+    assert.ok(identifier.tenant instanceof Tenant && identifier.kind instanceof Kind, vector.text);
+    assert.equal(identifier.kind, Kind.parse(vector.kind), vector.text);
     // A text accepted as one form is refused as the other two.
     refusedWith(() => PermguardIdPrefix.parse(vector.text), "invalid_argument", vector.text);
     refusedWith(() => Reference.parse(vector.text), "invalid_argument", vector.text);
@@ -111,9 +118,14 @@ test("every prefix of the vectors reads, writes back and covers whole segments o
     assert.deepEqual([...prefix.segments], vector.segments);
     const parts = [prefix.region, prefix.tenant, prefix.kind, prefix.pool, prefix.objectKind];
     assert.deepEqual(
-      parts.filter((part) => part !== undefined),
+      parts.filter((part) => part !== undefined).map(String),
       vector.segments,
     );
+    // Each accessor answers in its type, and nothing where the prefix stops before it.
+    [String, Tenant, Kind, Name, ObjectKind].forEach((type, at) => {
+      const part = parts[at];
+      assert.ok(part === undefined || (at === 0 ? typeof part === "string" : part instanceof type), `${vector.text} part ${at}`);
+    });
     for (const covered of vector.covers) assert.ok(prefix.covers(PermguardId.parse(covered)), `${vector.text} covers ${covered}`);
     for (const other of vector.covers_not) assert.ok(!prefix.covers(PermguardId.parse(other)), `${vector.text} covers not ${other}`);
     refusedWith(() => PermguardId.parse(vector.text), "invalid_argument", vector.text);
@@ -129,12 +141,14 @@ test("every reference of the vectors reads in the native form and writes back un
     const reference = Reference.parse(vector.text);
     assert.equal(reference.toString(), vector.text);
     assert.equal(reference.identifier.toString(), vector.identifier);
-    assert.equal(reference.tenant, vector.tenant);
+    assert.ok(reference.tenant instanceof Tenant);
+    assert.equal(reference.tenant.toString(), vector.tenant);
     assert.equal(orNull(reference.zone), vector.zone);
     assert.equal(orNull(reference.ledger), vector.ledger);
     assert.equal(orNull(reference.ref), vector.ref);
     // Written from its parts, the same text.
     assert.equal(Reference.of({ ...reference }).toString(), vector.text);
+    assert.ok(Reference.of({ ...reference }).equals(reference));
     refusedWith(() => PermguardId.parse(vector.text), "invalid_argument", vector.text);
     refusedWith(() => PermguardIdPrefix.parse(vector.text), "invalid_argument", vector.text);
   }
@@ -154,20 +168,57 @@ interface Construction {
 }
 
 function construct(scope: Scope, vector: Construction): PermguardId {
-  const tenant = vector.tenant ?? "platform";
+  const tenant = Tenant.parse(vector.tenant ?? "platform");
   switch (vector.constructor) {
     case "singleton":
-      return PermguardId.singleton(scope, vector.kind!);
+      return PermguardId.singleton(scope, Kind.parse(vector.kind!));
     case "instance":
-      return PermguardId.instance(scope, tenant, vector.kind!, vector.name!);
+      return PermguardId.instance(scope, tenant, Kind.parse(vector.kind!), Name.parse(vector.name!));
     case "identity_pool":
       return PermguardId.identityPool(scope, tenant, Name.parse(vector.pool!));
     case "pool_object":
-      return PermguardId.poolObject(scope, tenant, vector.pool!, vector.object_kind!, Name.parse(vector.id!));
+      return PermguardId.poolObject(scope, tenant, Name.parse(vector.pool!), ObjectKind.parse(vector.object_kind!), Name.parse(vector.id!));
     default:
       throw new Error(`${vector.constructor} is no constructor`);
   }
 }
+
+function constructPrefix(scope: Scope, vector: Construction): PermguardIdPrefix {
+  if (vector.constructor === "for_scope") return PermguardIdPrefix.forScope(scope);
+  const tenant = Tenant.parse(vector.tenant!);
+  switch (vector.constructor) {
+    case "for_tenant":
+      return PermguardIdPrefix.forTenant(scope, tenant);
+    case "for_instances":
+      return PermguardIdPrefix.forInstances(scope, tenant, Kind.parse(vector.kind!));
+    case "for_pool":
+      return PermguardIdPrefix.forPool(scope, tenant, Name.parse(vector.pool!));
+    case "for_pool_objects":
+      return PermguardIdPrefix.forPoolObjects(scope, tenant, Name.parse(vector.pool!), ObjectKind.parse(vector.object_kind!));
+    default:
+      throw new Error(`${vector.constructor} is no prefix constructor`);
+  }
+}
+
+test("a prefix constructor makes what the parser reads and refuses what the crate refuses", () => {
+  const { org, partition, region } = identifiers.prefix_construction.scope;
+  const scope = new Scope(org, partition, region);
+  for (const vector of identifiers.prefix_construction.accepted) {
+    const made = constructPrefix(scope, vector);
+    assert.equal(made.toString(), vector.text);
+    assert.ok(PermguardIdPrefix.parse(vector.text).equals(made), vector.text);
+    // Its accessors answer the parts it was made of, and nothing below them.
+    const kind = vector.kind ?? (vector.pool !== undefined ? "identity-pool" : undefined);
+    assert.deepEqual(
+      [made.region, orNull(made.tenant), orNull(made.kind), orNull(made.pool), orNull(made.objectKind)],
+      [region, vector.tenant ?? null, kind ?? null, vector.pool ?? null, vector.object_kind ?? null],
+      vector.text,
+    );
+  }
+  for (const vector of identifiers.prefix_construction.refused) {
+    refusedWith(() => constructPrefix(scope, vector), vector.code, vector.why, vector.reason);
+  }
+});
 
 test("a constructor makes what the parser reads and refuses what it refuses", () => {
   const { org, partition, region } = identifiers.construction.scope;
@@ -180,12 +231,35 @@ test("a constructor makes what the parser reads and refuses what it refuses", ()
   for (const vector of identifiers.construction.refused) {
     refusedWith(() => construct(scope, vector), vector.code, vector.why, vector.reason);
   }
-  // A part given as text is read in its one spelling first: a name that holds `/` never makes
-  // another identifier.
-  refusedWith(() => PermguardId.identityPool(scope, "platform", "default/identity/mario"), "invalid_argument", "a pool with /", "name");
-  refusedWith(() => PermguardId.instance(scope, "application", "data-plane", "default"), "invalid_argument", "a tenant of before", "tenant");
-  refusedWith(() => PermguardId.poolObject(scope, "platform", "default", "client", "ci"), "invalid_argument", "no object kind", "object_kind");
+  // Every part is read in its one spelling before a constructor takes it: a name that holds `/`
+  // never makes another identifier.
+  refusedWith(() => Name.parse("default/identity/mario"), "invalid_argument", "a pool with /", "name");
+  refusedWith(() => Tenant.parse("application"), "invalid_argument", "a tenant of before", "tenant");
+  refusedWith(() => Tenant.parse("0048293746102938"), "invalid_argument", "an Account ID starting with 0", "tenant");
+  refusedWith(() => Kind.parse("database"), "invalid_argument", "no kind", "kind");
+  refusedWith(() => Kind.parse("constructor"), "invalid_argument", "a name every object has", "kind");
+  refusedWith(() => ObjectKind.parse("client"), "invalid_argument", "no object kind", "object_kind");
   refusedWith(() => new Scope("acme.com", "Global", "eu-west-1"), "invalid_argument", "a partition in upper case", "partition");
+  refusedWith(() => PermguardId.parse("permguard://acme.com/global/eu-west-1/platform/constructor/x"), "invalid_argument", "a name every object has", "kind");
+  // A text never read is refused by type, never written: what TypeScript refuses, JavaScript is refused at run time.
+  const loose = PermguardId as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const loosePrefix = PermguardIdPrefix as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const pool = Name.parse("default");
+  const authority = PermguardId.parse("permguard://acme.com/global/eu-west-1/platform/authority-plane");
+  for (const build of [
+    () => loose.singleton(scope, "authority-plane"),
+    () => loose.instance(scope, "platform", Kind.DATA_PLANE, Name.parse("billing")),
+    () => loose.instance(scope, Tenant.PLATFORM, Kind.DATA_PLANE, "billing"),
+    () => loose.identityPool(scope, Tenant.PLATFORM, "default"),
+    () => loose.poolObject(scope, Tenant.PLATFORM, pool, "workload", Name.parse("ci")),
+    () => loosePrefix.forTenant(scope, "platform"),
+    () => loosePrefix.forInstances(scope, Tenant.PLATFORM, "control-plane"),
+    () => loosePrefix.forPool(scope, Tenant.PLATFORM, "default"),
+    () => loosePrefix.forPoolObjects(scope, Tenant.PLATFORM, pool, "workload"),
+    () => Reference.of({ identifier: authority, tenant: "platform" as unknown as Tenant }),
+  ]) {
+    assert.throws(build, TypeError);
+  }
 });
 
 test("every resource of the vectors reads with its parts and writes back unchanged (SEC-048)", () => {

@@ -9,7 +9,7 @@ import { type Credential, uriSans, usage } from "./credential";
 import { Refusal } from "./errors";
 import { GrpcTransport } from "./grpc-transport";
 import { HttpTransport } from "./http-transport";
-import { PermguardId } from "./identifier";
+import { Kind, PermguardId } from "./identifier";
 import type { Configuration, EvaluateRequest, EvaluateResponse } from "./models";
 import { TokenSource } from "./token-source";
 import type { CallOptions, ServerTrust, Transport } from "./transport";
@@ -129,7 +129,7 @@ export class Client {
 /** `text`, refused unless it is a data plane's identifier: a token's destination is the Plane asked. */
 function dataPlane(text: string): string {
   const identifier = PermguardId.parse(text);
-  if (identifier.kind !== "data-plane") {
+  if (identifier.kind !== Kind.DATA_PLANE) {
     throw usage(`${text} is not a data plane's identifier: a client asks a data plane, and its token is for that data plane alone`);
   }
   return identifier.toString();
