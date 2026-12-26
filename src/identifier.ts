@@ -648,17 +648,37 @@ export class Reference {
       }
       if (ref !== undefined) {
         check(ledger !== undefined, "shape");
-        check(ref.length > 0 && ref.length <= 255 && ref.split("/").every((segment) => REF_SEGMENT.test(segment)), "ref_name");
+        check(isRef(ref), "ref_name");
       }
       return new Reference(identifier, Tenant.parse(parts[1]), zone, ledger, ref);
     });
   }
 
-  /** The reference written from its parts, the Plane's identifier and a tenant, each already read, refused as a parsed one is. */
+  /**
+   * The reference written from its parts, the Plane's identifier and a tenant, each already read,
+   * refused as a parsed one is. A part that would carry another, a zone holding `/ledgers/…` or a
+   * ledger holding `@…`, is refused `catalog_name`, a ref `ref_name`: each part is read back from the
+   * text and must be the one given.
+   */
   static of(parts: { identifier: PermguardId; tenant: Tenant; zone?: string; ledger?: string; ref?: string }): Reference {
     typed(parts.identifier, PermguardId, "the identifier");
     typed(parts.tenant, Tenant, "the tenant");
-    return Reference.parse(write(parts.identifier.toString(), parts));
+    const text = write(parts.identifier.toString(), parts);
+    return reading("a reference", text, () => {
+      // Each part in its own spelling first, so that no part writes another into the text.
+      for (const part of [parts.zone, parts.ledger]) {
+        if (part !== undefined) {
+          check(typeof part === "string", "catalog_name");
+          catalog(part);
+        }
+      }
+      if (parts.ref !== undefined) check(typeof parts.ref === "string" && isRef(parts.ref), "ref_name");
+      // Then the text read back: every part is the one given, never split into two.
+      const held = within(() => Reference.parse(text));
+      check(held.zone === parts.zone && held.ledger === parts.ledger, "catalog_name");
+      check(held.ref === parts.ref, "ref_name");
+      return held;
+    });
   }
 
   equals(other: Reference): boolean {
@@ -837,6 +857,11 @@ function leadingIdentifier(text: string): { identifier: PermguardId; below: stri
   check(!own.includes(""), "empty_segment");
   const identifier = within(() => PermguardId.parse(`${SCHEME}${org}/${own.join("/")}`));
   return { identifier, below: path!.slice(own.join("/").length) };
+}
+
+/** Whether `text` is a ref: `/`-separated segments of `a-z 0-9 - _`, at most 255 characters. */
+function isRef(text: string): boolean {
+  return text.length > 0 && text.length <= 255 && text.split("/").every((segment) => REF_SEGMENT.test(segment));
 }
 
 /** A zone's or a ledger's name or id: a UUID in lower case, or a name the catalog accepts. */
